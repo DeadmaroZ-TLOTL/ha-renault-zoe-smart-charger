@@ -163,6 +163,25 @@ class MobillyDataTest(unittest.TestCase):
         self.assertEqual(records[0]["start"], records[0]["end"])
         self.assertTrue(records[0]["end_inferred"])
 
+    def test_bergi_depo_uses_exact_wh_instead_of_rounded_comment(self) -> None:
+        record = {"id": 255098836, "type": "EV_CHARGING", "stationName": "BERGI DEPO",
+                  "serviceProviderName": "EV Maestro, SIA", "cost": 437,
+                  "startTime": "2026-11-01T18:27:31+02:00", "stopTime": "2026-11-01T18:54:12+02:00",
+                  "chargedTotal": 11213, "comment": "11.2kWh"}
+        parsed = mobilly_data.parse_app_transactions({"transactions": [record]})[0]
+        self.assertEqual(parsed["energy_kwh"], 11.213)
+        self.assertEqual(parsed["cost_eur"], 4.37)
+        self.assertEqual(parsed["start"], "2026-11-01T16:27:31+00:00")
+        self.assertEqual(parsed["end"], "2026-11-01T16:54:12+00:00")
+        self.assertEqual(record["comment"], "11.2kWh")
+
+    def test_charged_total_is_wh_even_below_the_old_heuristic(self) -> None:
+        for raw, expected in ((0, 0), (100, .1), (200, .2), (11213, 11.213)):
+            self.assertEqual(mobilly_data._parse_app_energy(raw, "chargedTotal"), expected)
+
+    def test_kwh_fields_are_not_divided_as_wh(self) -> None:
+        self.assertEqual(mobilly_data._parse_app_energy(11.213, "energyKwh"), 11.213)
+
     def test_app_session_enriches_history_interval_and_energy(self) -> None:
         history = mobilly_data.parse_app_transactions(
             {

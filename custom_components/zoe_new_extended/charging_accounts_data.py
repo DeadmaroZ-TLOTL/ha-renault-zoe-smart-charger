@@ -238,20 +238,29 @@ def parse_elektrum_transactions(
         item = raw.get("item")
         if not isinstance(item, Mapping):
             continue
-        if _as_int(raw.get("status")) != 2:
-            continue
         start = _timestamp_iso(item.get("startedAt"))
         end = _timestamp_iso(item.get("endedAt"))
         if start is None or end is None:
             continue
 
         energy_wh = _as_float(item.get("energyUsed"))
+        amount_cents = _as_float(raw.get("amount"))
+        status_missing = "status" not in raw
+        if status_missing:
+            # Current history responses omit payment status on ended type-2
+            # charging records. A final reported cost is not proof of payment.
+            if (not raw.get("id") or _as_int(raw.get("type")) != 2
+                    or end <= start or raw.get("paymentUrl")
+                    or energy_wh is None or not math.isfinite(energy_wh) or energy_wh <= 0
+                    or amount_cents is None or not math.isfinite(amount_cents) or amount_cents < 0):
+                continue
+        elif _as_int(raw.get("status")) != 2:
+            continue
         energy_kwh = (
             round(energy_wh / 1000.0, 3)
             if energy_wh is not None and energy_wh >= 0
             else None
         )
-        amount_cents = _as_float(raw.get("amount"))
         cost_eur = (
             round(amount_cents / 100.0, 4)
             if amount_cents is not None
@@ -289,7 +298,7 @@ def parse_elektrum_transactions(
                     item.get("tariffConnectionPriceFull")
                 ),
                 "tariff_connection_unit": item.get("tariffConnectionUnit"),
-                "transaction_status": _transaction_status(raw.get("status")),
+                "transaction_status": "completed" if status_missing else _transaction_status(raw.get("status")),
                 "transaction_type": raw.get("type"),
                 "invoice_available": raw.get("invoiceAvailable"),
                 "price_source": "elektrum_drive_app",

@@ -94,6 +94,13 @@ const I18N = {
     remainingTime: "Atlikušais uzlādes laiks",
     calculatedPower: "Aprēķinātā uzlādes jauda",
     estimatedFullAt: "100% būs ap",
+    estimatedTargetAt: "Mērķis būs ap",
+    readyStatus: "Termiņa prognoze",
+    planningPower: "Plānošanas jauda",
+    immaxSession: "ZOE pie IMMAX šajā sesijā",
+    forecastStale: "Prognozes dati novecojuši",
+    batteryDataStale: "Auto SOC dati novecojuši",
+    targetReached: "Mērķis sasniegts",
     notChargingNow: "Netiek lādēts",
     notScheduled: "Nav ieplānots",
     locationControl: "Viedā uzlāde šajā lokācijā",
@@ -156,6 +163,13 @@ const I18N = {
     station: "Stacija",
     connector: "Konektors",
     homeNordPool: "Mājas / Nord Pool",
+    homeFixedTariff: "Mājas / fiksētais tarifs",
+    fixedTariff: "fiksētais tarifs",
+    publicCharging: "Publiskā uzlāde",
+    awayCharging: "Ārpus mājas",
+    locationUnverified: "Vieta nav apstiprināta",
+    tariffUnavailable: "tarifs nav zināms; operatora dati nav pieejami",
+    pricedSessions: "Cena zināma: {count}/{total}",
     elektrumDrive: "Elektrum Drive",
     elektrumStationTariff: "Elektrum stacijas tarifs",
     stationTariffEstimate: "stacijas tarifa aprēķins",
@@ -166,6 +180,9 @@ const I18N = {
     operatorExact: "operatora dati",
     operatorConfirmedPriceCalculated: "operators apstiprināts; cena aprēķināta",
     calculatedFallback: "aprēķināts, operatora dati nav pieejami",
+    calculatedTariff: "aprēķināts pēc tarifa",
+    nordPoolEstimate: "Nord Pool (aplēse)",
+    assumedTariff: "iepriekšējais tarifa pieņēmums",
     duration: "Ilgums",
     batteryEnergy: "Baterijas enerģija",
     gridEnergy: "Tīkla enerģija",
@@ -269,6 +286,13 @@ const I18N = {
     remainingTime: "Charging time remaining",
     calculatedPower: "Calculated charging power",
     estimatedFullAt: "Estimated 100%",
+    estimatedTargetAt: "Estimated target time",
+    readyStatus: "Deadline forecast",
+    planningPower: "Planning power",
+    immaxSession: "ZOE at IMMAX this session",
+    forecastStale: "Forecast data stale",
+    batteryDataStale: "Vehicle SOC data stale",
+    targetReached: "Target reached",
     notChargingNow: "Not charging",
     notScheduled: "Not scheduled",
     locationControl: "Smart charging at this location",
@@ -331,6 +355,13 @@ const I18N = {
     station: "Station",
     connector: "Connector",
     homeNordPool: "Home / Nord Pool",
+    homeFixedTariff: "Home / fixed tariff",
+    fixedTariff: "fixed tariff",
+    publicCharging: "Public charging",
+    awayCharging: "Away from home",
+    locationUnverified: "Location unverified",
+    tariffUnavailable: "tariff unknown; operator data unavailable",
+    pricedSessions: "Priced: {count}/{total}",
     elektrumDrive: "Elektrum Drive",
     elektrumStationTariff: "Elektrum station tariff",
     stationTariffEstimate: "station tariff estimate",
@@ -341,6 +372,9 @@ const I18N = {
     operatorExact: "operator data",
     operatorConfirmedPriceCalculated: "operator confirmed; price calculated",
     calculatedFallback: "calculated; operator data unavailable",
+    calculatedTariff: "calculated from tariff",
+    nordPoolEstimate: "Nord Pool (estimate)",
+    assumedTariff: "previous tariff assumption",
     duration: "Duration",
     batteryEnergy: "Battery energy",
     gridEnergy: "Grid energy",
@@ -397,6 +431,9 @@ const CONFIG = {
           ["input_number.zoe_charge_target", "targetSoc", { whenMode: "soc" }],
           ["input_number.zoe_charge_range_target", "targetRange", { whenMode: "range" }],
           ["input_datetime.zoe_ready_by", "readyBy"],
+          ["sensor.zoe_ready_by_status", "readyStatus"],
+          ["sensor.zoe_planning_charging_power", "planningPower"],
+          ["input_boolean.zoe_immax_session_confirmed", "immaxSession"],
         ],
       },
       {
@@ -438,7 +475,7 @@ const CONFIG = {
     subtitleKey: "immaxSubtitle",
     metrics: [
       ["sensor.immax_ev_charger_status", "chargerStatus"],
-      ["sensor.renault_zoe_new_immax_solar_charger_power", "chargingPower"],
+      ["sensor.immax_ev_charger_power_total", "chargingPower"],
       ["sensor.renault_zoe_new_immax_total_site_load", "totalLoad"],
       ["number.immax_ev_charger_current", "currentLimit"],
       ["sensor.immax_ev_charger_energy", "chargerEnergy"],
@@ -959,7 +996,104 @@ async function showMoreInfo(entityId) {
 }
 
 function stateFor(entityId) {
+  if (PAGE === "charging" && entityId === "input_text.zoe_smart_charge_status"
+      && currentStates["automation.zoe_nord_pool_smart_charging"]?.state === "off") {
+    return {
+      ...currentStates[entityId], entity_id: entityId,
+      state: language === "lv" ? "Autom\u0101tisk\u0101 vad\u012bba aptur\u0113ta" : "Automatic control paused",
+      attributes: { source_entity_id: "automation.zoe_nord_pool_smart_charging" },
+    };
+  }
+  if (PAGE === "immax") {
+    if (entityId === "sensor.renault_zoe_new_immax_smart_charge_status"
+        && currentStates["automation.immax_smart_charging"]?.state === "off") {
+      return {
+        ...currentStates[entityId],
+        entity_id: entityId,
+        state: language === "lv" ? "Autom\u0101tisk\u0101 vad\u012bba aptur\u0113ta" : "Automatic control paused",
+        attributes: { source_entity_id: "automation.immax_smart_charging" },
+      };
+    }
+    const measured = immaxMeasurementState(entityId, currentStates);
+    if (measured) return measured;
+  }
   return currentStates[entityId] || null;
+}
+
+function immaxMeasurementState(entityId, states, now = Date.now()) {
+  const match = /^sensor\.immax_ev_charger_(voltage|current|power)_([abc])$/.exec(entityId);
+  const totalPower = entityId === "sensor.immax_ev_charger_power_total";
+  const powerKw = entityId === "sensor.renault_zoe_new_immax_solar_charger_power";
+  const activePhases = entityId === "sensor.renault_zoe_new_immax_detected_phase_mode";
+  const temperature = entityId === "sensor.immax_ev_charger_temperature";
+  const sessionEnergy = entityId === "sensor.immax_ev_charger_charge_energy_once";
+  if (!match && !totalPower && !powerKw && !activePhases && !temperature && !sessionEnergy) return null;
+  const unavailable = {
+    entity_id: entityId,
+    state: "unavailable",
+    attributes: { source_entity_id: "sensor.immax_ev_charger_realtime_data" },
+  };
+  const source = states["sensor.immax_ev_charger_realtime_data"];
+  const reported = new Date(source?.last_reported || source?.last_updated || 0).getTime();
+  if (!source || !Number.isFinite(reported) || now - reported > 120000 || reported - now > 60000) {
+    return unavailable;
+  }
+  const raw = parseMaybeJson(source.state);
+  if (!raw || typeof raw !== "object" || Array.isArray(raw)) return unavailable;
+  const numeric = (value) => typeof value === "number" && Number.isFinite(value) ? value : null;
+  let value = null;
+  let unit = "";
+  if (activePhases) {
+    const phases = [raw.L1, raw.L2, raw.L3];
+    if (!phases.every((phase) => Array.isArray(phase)
+        && numeric(phase[1]) !== null && numeric(phase[2]) !== null
+        && phase[1] >= 0 && phase[2] >= 0)) return unavailable;
+    const count = phases.filter((phase) => phase[1] >= 5 && phase[2] >= 50).length;
+    value = count ? `${count} ${count === 1 ? "phase" : "phases"}` : "not_detected";
+  } else if (match) {
+    const phase = raw[`L${"abc".indexOf(match[2]) + 1}`];
+    if (!Array.isArray(phase)) return unavailable;
+    const index = { voltage: 0, current: 1, power: 2 }[match[1]];
+    value = numeric(phase[index]);
+    if (value === null || value < 0) return unavailable;
+    if (match[1] === "voltage") {
+      if (value > 5000) return unavailable;
+      value /= 10;
+      unit = "V";
+    } else if (match[1] === "current") {
+      value /= 10;
+      unit = "A";
+    } else {
+      unit = "W";
+    }
+  } else if (temperature) {
+    value = numeric(raw.tp);
+    if (value === null || value < -400 || value > 2000) return unavailable;
+    value /= 10;
+    unit = "\u00b0C";
+  } else if (sessionEnergy) {
+    value = numeric(raw.et);
+    if (value === null || value < 0) return unavailable;
+    value /= 1000;
+    unit = "kWh";
+  } else {
+    const phases = [raw.L1, raw.L2, raw.L3];
+    if (!phases.every((phase) => Array.isArray(phase) && numeric(phase[2]) !== null && phase[2] >= 0)) return unavailable;
+    value = phases.reduce((sum, phase) => sum + phase[2], 0);
+    if (powerKw) value /= 1000;
+    unit = powerKw ? "kW" : "W";
+  }
+  return {
+    ...source,
+    entity_id: entityId,
+    state: String(value),
+    attributes: {
+      ...states[entityId]?.attributes,
+      unit_of_measurement: unit,
+      source_entity_id: source.entity_id,
+      raw_datapoint: 102,
+    },
+  };
 }
 
 function plannedFullChargeDisplay() {
@@ -975,6 +1109,8 @@ function plannedFullChargeDisplay() {
 }
 
 function estimatedFullChargeDisplay() {
+  const forecast = stateFor("sensor.zoe_charge_plan_raw");
+  if (forecast) return forecastTargetDisplay(forecast);
   const batteryState = stateFor("sensor.battery");
   const powerState = stateFor("sensor.zoe_calculated_charging_power");
   const soc = toNumber(batteryState?.state);
@@ -1009,9 +1145,44 @@ function estimatedFullChargeDisplay() {
   return plannedFullChargeDisplay() || t("notScheduled");
 }
 
+function forecastTargetDisplay(forecast, now = Date.now()) {
+  const data = forecast?.attributes || {};
+  const generated = new Date(data.generated_at || 0).getTime();
+  if (!Number.isFinite(generated) || now - generated > 90000 || generated - now > 5000) {
+    return t("forecastStale");
+  }
+  if (data.soc_stale || forecast.state === "stale_soc") return t("batteryDataStale");
+  if (forecast.state === "target_reached") return t("targetReached");
+  if (forecast.state === "planner_disabled") return t("notScheduled");
+  const finish = new Date(data.estimated_finish || 0).getTime();
+  if (!data.estimated_finish || !Number.isFinite(finish) || finish < now) return t("unavailable");
+  return `~${new Intl.DateTimeFormat(language === "lv" ? "lv-LV" : "en-GB", {
+    timeZone: "Europe/Riga", day: "2-digit", month: "2-digit", hour: "2-digit", minute: "2-digit",
+  }).format(new Date(finish))}`;
+}
+
 function displayState(state) {
   if (!state || ["unknown", "unavailable", "none", ""].includes(state.state)) {
     return t("unavailable");
+  }
+  if (state.entity_id === "sensor.zoe_ready_by_status") {
+    const labels = {
+      lv: { on_time: "Pēc prognozes paspēs", deadline_missed: "Līdz termiņam nepaspēs",
+        stale_soc: "Auto SOC dati novecojuši", forecast_stale: "Prognozes dati novecojuši",
+        missing_soc: "Nav auto SOC datu", missing_power: "Nav jaudas datu", missing_deadline: "Nav norādīts termiņš",
+        no_price_data: "Nav cenu datu", invalid_price_data: "Nekorekti cenu intervāli",
+        incomplete_price_data: "Nepietiek cenu datu pilnai prognozei", price_cap_blocked: "Nav intervālu zem cenas limita",
+        planner_disabled: "Plānotājs izslēgts", target_reached: "Mērķis sasniegts", invalid_energy_model: "Nekorekti ietilpības dati",
+        invalid_price_cap: "Nekorekta maksimālā cena" },
+      en: { on_time: "Estimated to meet deadline", deadline_missed: "Will miss deadline",
+        stale_soc: "Vehicle SOC data stale", forecast_stale: "Forecast data stale",
+        missing_soc: "Vehicle SOC unavailable", missing_power: "Power unavailable", missing_deadline: "Ready by not set",
+        no_price_data: "Price data unavailable", invalid_price_data: "Invalid price intervals",
+        incomplete_price_data: "Insufficient prices for a full forecast", price_cap_blocked: "No intervals below price cap",
+        planner_disabled: "Planner disabled", target_reached: "Target reached", invalid_energy_model: "Invalid capacity settings",
+        invalid_price_cap: "Invalid maximum price" },
+    };
+    return labels[language][state.state] || t("unavailable");
   }
   const unit = state.attributes?.unit_of_measurement;
   const numeric = toNumber(state.state);
@@ -1164,13 +1335,14 @@ function renderMetrics() {
         stateTime(state),
         stateTime(stateFor("sensor.zoe_calculated_charging_power")),
         stateTime(stateFor("sensor.zoe_planned_charging_times")),
+        stateTime(stateFor("sensor.zoe_charge_plan_raw")),
       )
       : stateTime(state);
     const value = options.display === "estimatedFull"
       ? estimatedFullChargeDisplay()
       : displayState(state);
     button.innerHTML = `
-      <span class="metric-label">${escapeHtml(t(labelKey))}</span>
+      <span class="metric-label">${escapeHtml(t(options.display === "estimatedFull" && stateFor("sensor.zoe_charge_plan_raw") ? "estimatedTargetAt" : labelKey))}</span>
       <strong class="metric-value">${escapeHtml(value)}</strong>
       <span class="metric-note">${changed ? escapeHtml(t("lastChanged", {
         time: new Intl.DateTimeFormat(language === "lv" ? "lv-LV" : "en-GB", {
@@ -1274,7 +1446,7 @@ function controlValue(entityId, state) {
     button.type = "button";
     button.className = "state-value";
     button.textContent = displayState(state);
-    button.addEventListener("click", () => showMoreInfo(entityId));
+    button.addEventListener("click", () => showMoreInfo(state?.attributes?.source_entity_id || entityId));
     return button;
   }
 
@@ -1964,15 +2136,16 @@ const mainChart = new TimeChart("mainChart", "mainTooltip", "mainLegend");
 const secondaryChart = new TimeChart("secondaryChart", "secondaryTooltip", "secondaryLegend");
 
 async function loadHistory() {
+  const range = selectedRange();
+  activeRange = range;
+  renderDetail();
   if (historyLoading) {
     historyReloadQueued = true;
     return;
   }
   historyLoading = true;
-  activeRange = selectedRange();
-  renderDetail();
   const now = Date.now();
-  const historyEnd = Math.min(activeRange.end, now);
+  const historyEnd = Math.min(range.end, now);
   const entityIds = PAGE === "charging"
     ? [
       "sensor.renault_zoe_new_nord_pool_price",
@@ -2009,15 +2182,15 @@ async function loadHistory() {
       "sensor.immax_ev_charger_voltage_c",
     ]);
     const statisticsIds = entityIds.filter((entityId) => statisticsEligible.has(entityId));
-    const statisticsMap = await loadStatistics(statisticsIds, activeRange.start, historyEnd);
+    const statisticsMap = await loadStatistics(statisticsIds, range.start, historyEnd);
     const rawEntityIds = entityIds.filter(
       (entityId) => !statisticsMap.get(entityId)?.length,
     );
     let history = [];
-    if (historyEnd > activeRange.start && rawEntityIds.length) {
+    if (historyEnd > range.start && rawEntityIds.length) {
       const rawHistoryStart = PAGE === "immax"
-        ? Math.max(activeRange.start, historyEnd - 7 * DAY_MS)
-        : activeRange.start;
+        ? Math.max(range.start, historyEnd - 7 * DAY_MS)
+        : range.start;
       const path = (
         `/api/history/period/${encodeURIComponent(new Date(rawHistoryStart).toISOString())}`
         + `?end_time=${encodeURIComponent(new Date(historyEnd).toISOString())}`
@@ -2027,19 +2200,22 @@ async function loadHistory() {
       history = await haFetch(path);
     }
     const historyMap = normalizeHistory(history);
+    if (activeRange.start !== range.start || activeRange.end !== range.end) return;
     cachedHistoryMap = historyMap;
     cachedStatisticsMap = statisticsMap;
     if (PAGE === "charging") {
-      renderChargingCharts(historyMap, statisticsMap, activeRange);
+      renderChargingCharts(historyMap, statisticsMap, range);
     } else {
-      renderImmaxCharts(historyMap, statisticsMap, activeRange);
+      renderImmaxCharts(historyMap, statisticsMap, range);
     }
     lastHistoryLoad = Date.now();
   } catch (error) {
     console.error(error);
-    setStatus(t("loadError", { error: error.message }), true);
-    mainChart.setData([], activeRange);
-    secondaryChart.setData([], activeRange);
+    if (activeRange.start === range.start && activeRange.end === range.end) {
+      setStatus(t("loadError", { error: error.message }), true);
+      mainChart.setData([], range);
+      secondaryChart.setData([], range);
+    }
   } finally {
     historyLoading = false;
     if (historyReloadQueued) {
@@ -2202,13 +2378,26 @@ function formatSessionDate(value, includeDate = true) {
 
 function sessionStationLabel(session) {
   if (session.station_name) return session.station_name;
-  if (["home_nord_pool", "legacy_nord_pool"].includes(session.price_source)) {
-    return t("homeNordPool");
+  if (session.charging_location_type === "public") return t("publicCharging");
+  if (session.charging_location_type === "away") return t("awayCharging");
+  if (session.price_source === "location_unverified") return t("locationUnverified");
+  if (session.price_source === "home_fixed_tariff") {
+    return session.charging_home_name || t("homeFixedTariff");
+  }
+  if (["home_nord_pool", "legacy_nord_pool", "home_nord_pool_archive"].includes(session.price_source)) {
+    return session.charging_home_name || t("homeNordPool");
   }
   return "-";
 }
 
 function sessionPriceSourceLabel(session) {
+  if (session.price_source === "home_fixed_tariff") {
+    return session.charging_home_name ? `${session.charging_home_name} / ${t("fixedTariff")}` : t("homeFixedTariff");
+  }
+  if (session.price_source === "nord_pool_estimate") return t("nordPoolEstimate");
+  if (session.price_source === "public_tariff_unknown") return t("publicCharging");
+  if (session.price_source === "away_tariff_unknown") return t("awayCharging");
+  if (session.price_source === "location_unverified") return t("locationUnverified");
   if (session.payment_provider_confirmed && (session.payment_provider || session.provider)) {
     return session.payment_provider || session.provider;
   }
@@ -2216,12 +2405,12 @@ function sessionPriceSourceLabel(session) {
     return t("stationTariffEstimate");
   }
   if (session.price_source === "elektrum_drive_app") return t("elektrumDriveApp");
-  if (session.price_source === "mobilly") return t("mobilly");
+  if (["mobilly", "mobilly_confirmed"].includes(session.price_source)) return t("mobilly");
   if (session.price_source === "ignitis_on_app") return t("ignitisOnApp");
   if (session.price_source === "ignitis_on_confirmed") return t("ignitisOnApp");
   if (session.price_source === "ikrautas_app") return t("ikrautasApp");
-  if (["home_nord_pool", "legacy_nord_pool"].includes(session.price_source)) {
-    return t("homeNordPool");
+  if (["home_nord_pool", "legacy_nord_pool", "home_nord_pool_archive"].includes(session.price_source)) {
+    return session.charging_home_name ? `${session.charging_home_name} / Nord Pool` : t("homeNordPool");
   }
   return session.price_source || "-";
 }
@@ -2259,6 +2448,8 @@ function renderSessions() {
   let totalBattery = 0;
   let totalGrid = 0;
   let totalCost = 0;
+  let pricedGrid = 0;
+  let pricedCount = 0;
   let allGridExact = true;
   let allCostExact = true;
   const rows = sessions.map((session) => {
@@ -2272,8 +2463,14 @@ function renderSessions() {
       || session.energy_source === "provider_meter";
     const exactCost = session.provider_reported_cost === true;
     const exactRate = exactEnergy && exactCost;
-    const sourceNote = exactRate
+    const sourceNote = !Number.isFinite(cost)
+      ? t("tariffUnavailable")
+      : exactRate
       ? t("operatorExact")
+      : session.price_source === "nord_pool_estimate"
+        ? t("assumedTariff")
+      : ["home_nord_pool", "legacy_nord_pool", "home_nord_pool_archive", "home_fixed_tariff"].includes(session.price_source)
+        ? t("calculatedTariff")
       : session.payment_provider_confirmed
         ? t("operatorConfirmedPriceCalculated")
         : t("calculatedFallback");
@@ -2284,6 +2481,8 @@ function renderSessions() {
     }
     if (Number.isFinite(cost)) {
       totalCost += cost;
+      pricedCount += 1;
+      if (Number.isFinite(grid)) pricedGrid += grid;
       allCostExact = allCostExact && exactRate;
     }
     const gridMark = exactEnergy ? "" : "~";
@@ -2301,7 +2500,7 @@ function renderSessions() {
         <td>${escapeHtml(session.status || "-")}</td>
       </tr>`;
   }).join("");
-  const totalRate = totalGrid > 0 ? totalCost / totalGrid * 100 : 0;
+  const totalRate = pricedGrid > 0 ? totalCost / pricedGrid * 100 : null;
   detailContentEl.innerHTML = `
     <div class="table-scroll">
       <table>
@@ -2322,8 +2521,8 @@ function renderSessions() {
           <td></td><td></td><td></td>
           <td><strong>~${totalBattery.toFixed(2)} kWh</strong></td>
           <td><strong>${allGridExact ? "" : "~"}${totalGrid.toFixed(2)} kWh</strong></td>
-          <td><strong>${allCostExact ? "" : "~"}${totalRate.toFixed(2)} c/kWh</strong></td>
-          <td><strong>${allCostExact ? "" : "~"}${totalCost.toFixed(2)} EUR</strong></td>
+          <td><strong>${Number.isFinite(totalRate) ? `${allCostExact ? "" : "~"}${totalRate.toFixed(2)} c/kWh` : "-"}</strong></td>
+          <td><strong>${pricedCount ? `${allCostExact ? "" : "~"}${totalCost.toFixed(2)} EUR` : "-"}</strong><span class="cell-note">${escapeHtml(t("pricedSessions", {count: pricedCount, total: sessions.length}))}</span></td>
           <td></td>
         </tr></tfoot>
       </table>
@@ -2395,6 +2594,10 @@ async function loadCurrent(silent = false) {
     } else {
       const states = await haFetch("/api/states");
       currentStates = Object.fromEntries(states.map((state) => [state.entity_id, state]));
+    }
+    if (PAGE === "immax") {
+      const live = await haFetch("/api/states/sensor.immax_ev_charger_realtime_data");
+      currentStates = { ...currentStates, [live.entity_id]: live };
     }
     if (PAGE === "charging") {
       const liveSessions = await haFetch(

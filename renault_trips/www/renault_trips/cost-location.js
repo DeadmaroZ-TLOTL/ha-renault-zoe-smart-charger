@@ -9,6 +9,7 @@
     "home_nord_pool",
     "home_nord_pool_archive",
     "legacy_nord_pool",
+    "home_fixed_tariff",
   ]);
 
   function isStrautaChargingSession(session) {

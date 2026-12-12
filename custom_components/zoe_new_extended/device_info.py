@@ -5,6 +5,8 @@ from __future__ import annotations
 from dataclasses import dataclass
 from typing import Any
 
+from homeassistant.core import async_get_hass
+from homeassistant.helpers import device_registry as dr
 from homeassistant.helpers.device_registry import DeviceInfo
 
 from .const import DOMAIN
@@ -102,12 +104,18 @@ def source_device_identifier(
 
 def source_device_info(vehicle: Any, source: SourceDevice) -> DeviceInfo:
     """Build DeviceInfo without copying Renault identifiers or connections."""
-    info: DeviceInfo = {
-        "identifiers": {source_device_identifier(vehicle, source)},
-        "name": f"{_vehicle_name(vehicle)} {source.label}",
-        "manufacturer": source.manufacturer,
-        "model": source.model,
-    }
+    info = DeviceInfo(
+        identifiers={source_device_identifier(vehicle, source)},
+        name=f"{_vehicle_name(vehicle)} {source.label}",
+        manufacturer=source.manufacturer,
+        model=source.model,
+    )
     if via_device := vehicle_device_identifier(vehicle):
-        info["via_device"] = via_device
+        if isinstance(info, dict):
+            info["via_device"] = via_device
+        else:
+            registry = dr.async_get(async_get_hass())
+            parents = registry.async_get_devices(identifiers={via_device})
+            if len(parents) == 1:
+                info.via_device_id = parents[0].id
     return info

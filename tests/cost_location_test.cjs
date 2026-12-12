@@ -7,6 +7,8 @@ const {
 } = require("../renault_trips/www/renault_trips/cost-location.js");
 
 assert.equal(isStrautaChargingSession({ price_source: "home_nord_pool" }), true);
+assert.equal(isStrautaChargingSession({ price_source: "home_fixed_tariff" }), true);
+assert.equal(isStrautaChargingSession({ price_source: "public_tariff_unknown" }), false);
 assert.equal(
   isStrautaChargingSession({ price_source: "home_nord_pool_archive" }),
   true,

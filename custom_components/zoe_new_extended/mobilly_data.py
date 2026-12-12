@@ -459,6 +459,7 @@ def _parse_app_record(
         "energyUsed",
         "chargedEnergy",
         "consumedEnergy",
+        "chargedTotal",
     )
     energy = _parse_app_energy(energy_value, energy_key)
     if energy is None:
@@ -618,7 +619,7 @@ def _parse_app_energy(value: Any, field_name: str | None) -> float | None:
     if number is None:
         return _parse_energy(_display_text(value))
     normalized_key = _normalize(field_name)
-    if "kwh" not in normalized_key and ("wh" in normalized_key or number > 200):
+    if normalized_key == "chargedtotal" or ("kwh" not in normalized_key and ("wh" in normalized_key or number > 200)):
         number /= 1000.0
     return number if number >= 0 else None
 

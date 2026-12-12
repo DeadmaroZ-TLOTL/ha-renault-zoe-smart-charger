@@ -139,6 +139,53 @@ class ChargingAccountsDataTest(unittest.TestCase):
         self.assertEqual("agreement_required", state["auth_state"])
         self.assertFalse(state["agreement_linked"])
 
+    def test_elektrum_completed_history_without_payment_status(self) -> None:
+        raw = dict(ELEKTRUM_PAYLOAD["data"][0])
+        raw.pop("status")
+        raw["invoiceAvailable"] = False
+        records = charging_data.parse_elektrum_transactions(
+            {"data": [raw]}, account_id="ed-1", account_name="Main Elektrum"
+        )
+        self.assertEqual(len(records), 1)
+        self.assertEqual(records[0]["total_cost_eur"], 5.39)
+        self.assertEqual(records[0]["energy_kwh"], 23.44)
+        self.assertEqual(records[0]["transaction_status"], "completed")
+        self.assertTrue(records[0]["provider_reported_cost"])
+        self.assertTrue(records[0]["provider_reported_energy"])
+
+    def test_elektrum_explicit_non_success_status_is_never_ignored(self) -> None:
+        for status in (None, 0, 1, 3, 99, "invalid"):
+            with self.subTest(status=status):
+                raw = dict(ELEKTRUM_PAYLOAD["data"][0], status=status)
+                self.assertEqual(charging_data.parse_elektrum_transactions(
+                    {"data": [raw]}, account_id="ed-1", account_name="Main Elektrum"), [])
+
+    def test_elektrum_statusless_history_requires_final_charge_fields(self) -> None:
+        template = dict(ELEKTRUM_PAYLOAD["data"][0])
+        template.pop("status")
+        for changes in ({"id": None}, {"type": 1}, {"type": None},
+                        {"amount": None}, {"amount": -1}, {"amount": float("nan")},
+                        {"amount": float("inf")}, {"paymentUrl": "https://example.com/payment"}):
+            with self.subTest(changes=changes):
+                self.assertEqual(charging_data.parse_elektrum_transactions(
+                    {"data": [dict(template, **changes)]}, account_id="ed-1", account_name="Main Elektrum"), [])
+        for changes in ({"endedAt": None}, {"endedAt": 0},
+                        {"endedAt": template["item"]["startedAt"]},
+                        {"endedAt": template["item"]["startedAt"]-1},
+                        {"energyUsed": 0}, {"energyUsed": -1}, {"energyUsed": None},
+                        {"energyUsed": float("nan")}, {"energyUsed": float("inf")}):
+            with self.subTest(changes=changes):
+                raw = dict(template, item=dict(template["item"], **changes))
+                self.assertEqual(charging_data.parse_elektrum_transactions(
+                    {"data": [raw]}, account_id="ed-1", account_name="Main Elektrum"), [])
+
+    def test_elektrum_explicit_zero_cost_is_preserved(self) -> None:
+        raw = dict(ELEKTRUM_PAYLOAD["data"][0], amount=0)
+        raw.pop("status")
+        rows = charging_data.parse_elektrum_transactions(
+            {"data": [raw]}, account_id="ed-1", account_name="Main Elektrum")
+        self.assertEqual(rows[0]["total_cost_eur"], 0)
+
     def test_elektrum_selected_agreement_is_linked(self) -> None:
         state = charging_data.elektrum_profile_state(
             {
@@ -779,6 +826,33 @@ class ChargingAccountsDataTest(unittest.TestCase):
         self.assertFalse(corrected[0]["provider_reported_cost"])
         self.assertFalse(corrected[0]["payment_provider_confirmed"])
         self.assertTrue(corrected[0]["payment_provider_attribution_confirmed"])
+
+    def test_mobilly_attribution_does_not_invent_public_cost_or_meter_reading(self) -> None:
+        session = {
+            "start": "2026-11-01T16:28:05Z",
+            "end": "2026-11-01T16:54:14Z",
+            "charging_location_type": "public",
+            "price_source": "public_tariff_unknown",
+            "grid_energy_kwh": 13.83,
+            "total_cost_eur": None,
+            "total_rate_c_per_kwh": None,
+        }
+        correction = {
+            "start": session["start"], "end": session["end"],
+            "provider": "Mobilly", "match_tolerance_seconds": 2,
+        }
+        result = charging_data.apply_session_provider_overrides([session], [correction])[0]
+        self.assertEqual(result["price_source"], "mobilly_confirmed")
+        self.assertEqual(result["payment_provider"], "Mobilly")
+        self.assertTrue(result["payment_provider_attribution_confirmed"])
+        self.assertFalse(result["payment_provider_confirmed"])
+        self.assertFalse(result["provider_reported_cost"])
+        self.assertFalse(result["provider_reported_energy"])
+        self.assertIsNone(result["total_cost_eur"])
+        self.assertIsNone(result["total_rate_c_per_kwh"])
+        self.assertEqual(result["grid_energy_kwh"], 13.83)
+        other = dict(session, start="2026-11-01T16:28:08Z")
+        self.assertEqual(charging_data.apply_session_provider_overrides([other], [correction])[0], other)
 
     def test_exact_provider_transaction_wins_over_manual_override(self) -> None:
         sessions = [

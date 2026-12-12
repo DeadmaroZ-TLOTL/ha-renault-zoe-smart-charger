@@ -183,14 +183,12 @@ async def _async_sync_charging_setpoints(
         for state in hass.states.async_all("automation")
         if state.entity_id.startswith("automation.immax_")
     ]
-    if immax_automations:
-        service_data: dict[str, object] = {"entity_id": immax_automations}
-        if not immax_enabled:
-            service_data["stop_actions"] = True
+    # Enabling the feature must not arm controllers the user deliberately paused.
+    if immax_automations and not immax_enabled:
         await hass.services.async_call(
             "automation",
-            "turn_on" if immax_enabled else "turn_off",
-            service_data,
+            "turn_off",
+            {"entity_id": immax_automations, "stop_actions": True},
             blocking=True,
         )
 

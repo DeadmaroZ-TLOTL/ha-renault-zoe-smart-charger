@@ -17,12 +17,22 @@ from custom_components.zoe_new_extended.charging_accounts_data import (
     apply_session_provider_overrides,
     combine_charge_fragments,
     load_session_provider_overrides,
-    parse_nordpool_day_ahead_prices,
 )
 from custom_components.zoe_new_extended.charging_location_data import (
     check_transaction_locations,
     apply_location_verified_transactions,
 )
+from custom_components.zoe_new_extended.charging_session_evidence import (
+    location_evidence,
+    guard_home_prices,
+    reconcile_combined_fields,
+    load_home_tariff_zones,
+)
+from custom_components.zoe_new_extended.charging_tariff_archive import (
+    normalize_payload as normalize_archive_payload,
+    load_archive, store_archive, covers_dates, price_slots,
+)
+from custom_components.zoe_new_extended.route_history import _async_load_route_points
 
 
 MODEL_CODE = "X102VE"
@@ -43,9 +53,8 @@ COST_SETTINGS_ENTITY = "sensor.renault_zoe_new_cost_settings"
 CHARGING_ACCOUNTS_ENTITY = "sensor.renault_zoe_new_charging_accounts"
 SESSION_PROVIDER_OVERRIDES_FILE = "zoe_charge_session_overrides.json"
 NORDPOOL_ARCHIVE_API_URL = (
-    "https://dataportal-api.nordpoolgroup.com/api/DayAheadPrices"
+    "https://dashboard.elering.ee/api/nps/price"
 )
-NORDPOOL_ARCHIVE_AREA = "LV"
 EXACT_PROVIDER_PRICE_SOURCES = {
     "elektrum_drive_app",
     "mobilly",
@@ -54,10 +63,31 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v9_location"
+PYSCRIPT_REVISION = "provider_attribution_v17_mobilly_wh_precision"
 
 _refresh_in_progress = False
-_nordpool_archive_cache = {}
+
+
+@pyscript_executor
+def _refresh_location_evidence():
+    from importlib import reload
+    import custom_components.zoe_new_extended.charging_session_evidence as evidence
+    import custom_components.zoe_new_extended.mobilly_data as mobilly_data
+    reload(evidence)
+    reload(mobilly_data)
+    return (evidence.location_evidence, evidence.guard_home_prices,
+            evidence.load_historical_tariff_cutoff, evidence.apply_session_tariff_overrides)
+
+
+(location_evidence, guard_home_prices, load_historical_tariff_cutoff,
+ apply_session_tariff_overrides) = _refresh_location_evidence()
+
+
+@pyscript_compile
+def _retained_route_points(records):
+    return [{'time': datetime.fromtimestamp(row['t']/1000, timezone.utc),
+             'latitude': row['lat'], 'longitude': row['lon'],
+             'gps_accuracy': row.get('accuracy', 0)} for row in records.values()]
 
 
 def _attributes(result):
@@ -80,6 +110,66 @@ async def _session_provider_overrides():
     )
 
 
+def _apply_confirmed_tariff_locations(sessions, overrides, zones):
+    """Apply an explicit tariff confirmation only to its exact charge interval."""
+    allowed = {zone['entity_id']: zone for zone in zones}
+    result = []
+    for raw in sessions:
+        item = dict(raw)
+        start, end = _parse_datetime(item.get('start')), _parse_datetime(item.get('end'))
+        matches = []
+        if start and end and end > start and not item.get('provider_reported_cost') and not item.get('provider_reported_energy'):
+            for correction in overrides:
+                zone_id = correction.get('charging_home_zone')
+                if (correction.get('attribution_source') != 'user_confirmed'
+                        or correction.get('charging_location_type') != 'home'
+                        or zone_id not in allowed):
+                    continue
+                cs, ce = _parse_datetime(correction.get('start')), _parse_datetime(correction.get('end'))
+                if cs and ce and ce > cs and abs((start-cs).total_seconds()) <= 2 and abs((end-ce).total_seconds()) <= 2:
+                    matches.append(zone_id)
+        if len(set(matches)) == 1:
+            zone = allowed[matches[0]]
+            item.update(home_location_verified=True, charging_location_type='home',
+                        charging_location_reason='user_confirmed_home_tariff',
+                        charging_home_zone=zone['entity_id'], charging_home_name=zone.get('name'))
+        result.append(item)
+    return result
+
+
+def _finalise_operator_evidence(sessions):
+    result = []
+    for raw in sessions:
+        item = dict(raw)
+        if item.get('provider_reported_cost'):
+            item['spot_rate_c_per_kwh'] = None
+            if item.get('home_location_verified') is False:
+                item['charging_location_type'] = 'public'
+                item['charging_location_reason'] = 'operator_transaction_at_away_location'
+        result.append(item)
+    return result
+
+
+def _preserve_nordpool_estimates(sessions, historical_before=None, overrides=()):
+    """Keep agreed historical estimates; require evidence for newer home prices."""
+    result = []
+    for raw in sessions:
+        item = dict(raw)
+        start, end = _parse_datetime(item.get('start')), _parse_datetime(item.get('end'))
+        if not (historical_before and start and end and start < end <= historical_before):
+            result.extend(guard_home_prices([item], overrides))
+            continue
+        if (item.get('price_source') in ('home_nord_pool', 'legacy_nord_pool', 'home_nord_pool_archive')
+                and item.get('home_location_verified') is not True
+                and not item.get('provider_reported_cost') and not item.get('provider_reported_energy')):
+            item['price_source'] = 'nord_pool_estimate'
+            item['tariff_assumed'] = True
+            item['tariff_assumption_reason'] = 'previous_nord_pool_fallback_policy'
+        result.append(item)
+    return result
+
+
+@pyscript_compile
 def _number(value, default=0.0):
     try:
         return float(value)
@@ -172,6 +262,7 @@ def _normalise_session(raw, settings):
     }
 
 
+@pyscript_compile
 def _parse_datetime(value):
     if not value:
         return None
@@ -208,6 +299,7 @@ def _history_state_attributes(item):
     return attributes if isinstance(attributes, dict) else {}
 
 
+@pyscript_compile
 def _resolve_nordpool_price_entity():
     """Prefer the selected area's original sensor to retain old price history."""
     hass = Function.hass
@@ -241,12 +333,18 @@ def _provider_transactions():
     return [dict(item) for item in transactions if isinstance(item, dict)]
 
 
-async def _verify_provider_locations(transactions):
-    starts = [_parse_datetime(item.get('start')) for item in transactions]
-    ends = [_parse_datetime(item.get('end')) for item in transactions]
+async def _verify_provider_locations(transactions, sessions):
+    intervals = list(transactions) + list(sessions)
+    starts = [_parse_datetime(item.get('start')) for item in intervals]
+    ends = [_parse_datetime(item.get('end')) for item in intervals]
     starts = [item for item in starts if item is not None]
     ends = [item for item in ends if item is not None]
     points = []
+    try:
+        retained = await _async_load_route_points(Function.hass)
+        points.extend(_retained_route_points(retained))
+    except Exception as exc:
+        log.warning('Retained Renault GPS unavailable: ' + type(exc).__name__)
     domain_data = Function.hass.data.get('zoe_new_extended', {})
     stations = []
     for catalog in domain_data.get('_station_source_catalog_cache', {}).values():
@@ -255,7 +353,7 @@ async def _verify_provider_locations(transactions):
         location = Function.hass.states.get('binary_sensor.renault_zoe_new_smart_charging_location_allowed')
         entity_id = location.attributes.get('location_entity_id') if location else None
         entity_id = entity_id or 'device_tracker.location'
-        query = partial(get_significant_states, Function.hass, min(starts), max(ends),
+        query = partial(get_significant_states, Function.hass, min(starts)-timedelta(minutes=10), max(ends)+timedelta(minutes=10),
                         [entity_id], include_start_time_state=False,
                         significant_changes_only=False, no_attributes=False)
         try:
@@ -268,7 +366,19 @@ async def _verify_provider_locations(transactions):
                                'gps_accuracy': attributes.get('gps_accuracy')})
         except Exception as exc:
             log.warning('Zoe charging GPS verification unavailable: ' + type(exc).__name__)
-    return check_transaction_locations(transactions, points, stations)
+    zone_ids = await Function.hass.async_add_executor_job(
+        load_home_tariff_zones,
+        Function.hass.config.path(SESSION_PROVIDER_OVERRIDES_FILE),
+    )
+    zones = []
+    for zone_id in zone_ids:
+        zone = Function.hass.states.get(zone_id)
+        if zone:
+            zones.append({'entity_id': zone_id, 'name': zone.attributes.get('friendly_name'),
+                          'latitude': zone.attributes.get('latitude'), 'longitude': zone.attributes.get('longitude'),
+                          'radius': zone.attributes.get('radius')})
+    return {'transactions': check_transaction_locations(transactions, points, stations),
+            'points': points, 'zones': zones}
 
 
 async def _get_price_history(
@@ -302,6 +412,7 @@ async def _get_price_history(
     return sorted(prices, key=lambda item: item["time"])
 
 
+@pyscript_compile
 def _weighted_price(start, end, prices, price_times):
     covered_seconds = 0.0
     weighted_price = 0.0
@@ -314,6 +425,8 @@ def _weighted_price(start, end, prices, price_times):
         if slot_start >= end:
             break
         slot_end = prices[index + 1]["time"] if index + 1 < len(prices) else end
+        if price.get('valid_until') is not None:
+            slot_end = min(slot_end, price['valid_until'])
         overlap_start = max(start, slot_start)
         overlap_end = min(end, slot_end)
         overlap_seconds = (overlap_end - overlap_start).total_seconds()
@@ -400,7 +513,7 @@ async def _get_nordpool_archive_prices(
     legacy_price_times,
     settings,
 ):
-    """Fetch only missing historical slots from the official Nord Pool API."""
+    """Use durable Latvian exchange slots; a failed fetch never erases them."""
     dates = _archive_query_dates(
         sessions,
         effective_prices,
@@ -411,58 +524,32 @@ async def _get_nordpool_archive_prices(
     if not dates:
         return []
 
-    client = async_get_clientsession(Function.hass)
-    vat_percent = settings["vat_percent"]
-
-    async def fetch_date(delivery_date):
-        cache_key = (
-            delivery_date.isoformat()
-            + "|"
-            + str(round(vat_percent, 4))
-        )
-        cached = _nordpool_archive_cache.get(cache_key)
-        if cached is not None:
-            return cached
+    path = Function.hass.config.path('zoe_nordpool_archive.json')
+    records = await Function.hass.async_add_executor_job(load_archive, path)
+    if not covers_dates(records, dates):
+        client = async_get_clientsession(Function.hass)
+        start = datetime.combine(min(dates), datetime.min.time(), timezone.utc)
+        end = datetime.combine(max(dates) + timedelta(days=1), datetime.min.time(), timezone.utc)
         try:
-            async with client.get(
-                NORDPOOL_ARCHIVE_API_URL,
-                params={
-                    "currency": "EUR",
-                    "market": "DayAhead",
-                    "deliveryArea": NORDPOOL_ARCHIVE_AREA,
-                    "date": delivery_date.isoformat(),
-                },
-                timeout=20,
-            ) as response:
+            async with client.get(NORDPOOL_ARCHIVE_API_URL,
+                                  params={'start': start.isoformat(), 'end': end.isoformat()},
+                                  timeout=30) as response:
                 response.raise_for_status()
                 payload = await response.json(content_type=None)
-            parsed = parse_nordpool_day_ahead_prices(
-                payload,
-                vat_percent=vat_percent,
-                area=NORDPOOL_ARCHIVE_AREA,
-            )
-            _nordpool_archive_cache[cache_key] = parsed
-            return parsed
+            fetched = normalize_archive_payload(payload)
+            if not covers_dates(fetched, dates):
+                raise ValueError('Archive response does not cover the requested dates')
+            merged = {row['timestamp']: row for row in records}
+            for row in fetched:
+                merged[row['timestamp']] = row
+            records = sorted(merged.values(), key=lambda row: row['timestamp'])
+            await Function.hass.async_add_executor_job(store_archive, path, records)
         except Exception as exc:
-            log.warning(
-                "Nord Pool archive update failed for "
-                + delivery_date.isoformat()
-                + ": "
-                + str(exc)[:180]
-            )
-            return []
-
-    result = []
-    for delivery_date in dates:
-        day_prices = await fetch_date(delivery_date)
-        result.extend(day_prices)
-
-    unique = {}
-    for item in result:
-        unique[item["time"]] = item
-    return sorted(unique.values(), key=lambda item: item["time"])
+            log.warning('Latvian price archive unavailable; retaining saved slots: ' + str(exc)[:180])
+    return price_slots(records, settings['vat_percent'])
 
 
+@pyscript_compile
 def _add_session_cost(
     session,
     effective_prices,
@@ -597,7 +684,7 @@ def _add_session_cost(
         legacy_prices,
         legacy_price_times,
     )
-    if legacy_rate is None:
+    if legacy_rate is None or legacy_covered < duration_seconds * 0.95:
         return result
     spot_rate = legacy_rate
     spot_cost = grid_energy * spot_rate / 100.0
@@ -896,6 +983,54 @@ async def _get_charging_settings_with_auth_retry(proxy):
 
 
 @service(supports_response="optional")
+async def zoe_mobilly_account_history_update(account_id):
+    """Refresh one enabled Mobilly history without querying other accounts."""
+    from custom_components.zoe_new_extended.charging_accounts_data import merge_account_transactions, tag_account_transactions
+    from custom_components.zoe_new_extended.mobilly_data import parse_app_transactions, merge_transactions, merge_cached_app_history
+
+    coordinators = [runtime.get('charging_accounts_coordinator')
+                    for runtime in Function.hass.data.get('zoe_new_extended', {}).values()
+                    if isinstance(runtime, dict) and runtime.get('charging_accounts_coordinator')]
+    matches = [(coordinator, account) for coordinator in coordinators
+               for account in coordinator.accounts
+               if str(account.get('id')) == str(account_id) and account.get('type') == 'mobilly'
+               and account.get('enabled', True)]
+    if len(matches) != 1:
+        return {'ok': False, 'error': 'One enabled Mobilly account is required'}
+    coordinator, account = matches[0]
+    try:
+        payload, _ = await coordinator._async_mobilly_get('account/transaction-history/all',
+                                                        str(account.get('mobile_access_token') or ''), dict(account))
+    except Exception as exc:
+        return {'ok': False, 'error': 'Mobilly app history unavailable; existing data retained',
+                'error_type': type(exc).__name__}
+    data = dict(coordinator.data or {})
+    summaries = data.get('accounts') or []
+    if len([item for item in summaries if str(item.get('id')) == str(account_id)]) != 1:
+        return {'ok': False, 'error': 'Published account identity changed'}
+    fresh = merge_transactions(parse_app_transactions(payload))
+    transactions = tag_account_transactions(merge_cached_app_history(fresh,
+        coordinator._last_transactions_by_account.get(str(account_id), [])),
+        account_id=str(account_id), account_name=str(account.get('name') or 'Mobilly'), account_type='mobilly')
+    coordinator._last_transactions_by_account[str(account_id)] = transactions
+    await coordinator._async_save_transaction_cache()
+    now = datetime.now(timezone.utc).isoformat()
+    data['accounts'] = [dict(item, status='ok', error=None, transaction_count=len(transactions),
+                             source_counts=dict(item.get('source_counts', {}), mobilly_app_transactions=len(fresh)),
+                             auth_state='authenticated', history_refresh_scope='mobilly_app',
+                             reauthentication_required=False, history_stale=False, last_refresh=now)
+                        if str(item.get('id')) == str(account_id) else item for item in summaries]
+    enabled_ids = {str(item.get('id')) for item in coordinator.accounts if item.get('enabled', True)}
+    data['transactions'] = merge_account_transactions(*[
+        records for key, records in coordinator._last_transactions_by_account.items() if key in enabled_ids])
+    data['transaction_count'] = len(data['transactions'])
+    data['fetched_at'] = now
+    coordinator.async_set_updated_data(data)
+    return {'ok': True, 'account_id': account_id, 'transaction_count': len(transactions),
+            'other_account_requests': 0, 'charger_commands': 0}
+
+
+@service(supports_response="optional")
 @time_trigger("startup", "period(now, 15min)")
 async def zoe_charge_sessions_update():
     """yaml
@@ -1022,7 +1157,8 @@ async def zoe_charge_sessions_update():
             )
             for item in meaningful_sessions
         ]
-        provider_transactions = await _verify_provider_locations(_provider_transactions())
+        location_context = await _verify_provider_locations(_provider_transactions(), meaningful_sessions)
+        provider_transactions = location_context['transactions']
         mismatched_keys = {(str(t.get('account_id') or ''), str(t.get('transaction_id') or ''))
                            for t in provider_transactions if t.get('vehicle_location_match') is False}
         stored_provider_sessions = {k:v for k,v in stored_provider_sessions.items()
@@ -1035,12 +1171,25 @@ async def zoe_charge_sessions_update():
             meaningful_sessions,
             provider_transactions,
         )
+        costed_fragments = meaningful_sessions
         meaningful_sessions = combine_charge_fragments(meaningful_sessions)
+        meaningful_sessions = reconcile_combined_fields(meaningful_sessions, costed_fragments)
         provider_overrides = await _session_provider_overrides()
+        meaningful_sessions = location_evidence(meaningful_sessions, location_context['points'], location_context['zones'])
+        meaningful_sessions = _apply_confirmed_tariff_locations(meaningful_sessions, provider_overrides, location_context['zones'])
+        historical_tariff_cutoff = await Function.hass.async_add_executor_job(
+            load_historical_tariff_cutoff,
+            Function.hass.config.path(SESSION_PROVIDER_OVERRIDES_FILE),
+        )
+        meaningful_sessions = _preserve_nordpool_estimates(
+            meaningful_sessions, historical_tariff_cutoff, provider_overrides,
+        )
         meaningful_sessions = apply_session_provider_overrides(
             meaningful_sessions,
             provider_overrides,
         )
+        meaningful_sessions = _finalise_operator_evidence(meaningful_sessions)
+        meaningful_sessions = apply_session_tariff_overrides(meaningful_sessions, provider_overrides)
         visible_sessions = [
             item
             for item in meaningful_sessions
@@ -1073,7 +1222,7 @@ async def zoe_charge_sessions_update():
                 / settings["charging_efficiency"],
                 4,
             ),
-            "energy_note": "Renault recovered energy is battery energy, not metered grid input energy",
+            "energy_note": "Renault-reported recovered energy and SOC-derived estimates are not a metered grid reading",
             "price_entity": EFFECTIVE_PRICE_ENTITY,
             "legacy_price_entity": price_entity,
             "delivery_excl_vat_eur_per_kwh": round(
@@ -1088,7 +1237,7 @@ async def zoe_charge_sessions_update():
             "fallback_consumption_kwh_per_100km": settings[
                 "fallback_consumption_kwh_per_100km"
             ],
-            "cost_note": "Grid energy divides Renault battery-side energy by charging efficiency, then applies an exact operator transaction, recorded home price, or official Nord Pool archive price",
+            "cost_note": "Operator transactions take priority. New home tariffs require location evidence; old tariff assumptions are preserved only before the configured historical cutoff. Unknown public prices are not Nord Pool estimates.",
             "profile_phase_durations_s": dict(phase_durations),
         }
 

@@ -893,7 +893,7 @@ class ZoeNewElektrumDrivePriceSensor(_ZoeNewElektrumSensor):
 class ZoeNewEffectiveChargingPriceSensor(_ZoeNewElektrumSensor):
     """Expose one all-in price for live and completed charging costs."""
 
-    _attr_device_class = SensorDeviceClass.MONETARY
+    _attr_device_class = None
     _attr_icon = "mdi:cash-sync"
     _attr_name = "Effective charging price"
     _attr_native_unit_of_measurement = "c/kWh"

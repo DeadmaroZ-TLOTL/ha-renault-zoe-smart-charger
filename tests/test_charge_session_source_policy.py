@@ -29,6 +29,7 @@ def _load_functions() -> dict:
         if isinstance(node, ast.FunctionDef) and node.name in FUNCTIONS
     ]
     namespace = {
+        "pyscript_compile": lambda function: function,
         "datetime": datetime,
         "timedelta": timedelta,
         "timezone": timezone,

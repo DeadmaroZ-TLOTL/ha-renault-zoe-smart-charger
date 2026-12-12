@@ -74,6 +74,7 @@ const TRANSLATIONS = {
     tripCount: "Braucieni",
     monthlyHistoryEmpty: "Saglabātas mēnešu izmaksu vēstures vēl nav.",
     savedMonths: "{count} mēneši",
+    allMonthsTotal: "Visi mēneši kopā",
     batteryUnitCost: "Baterijas kWh pašizmaksa",
     afterEachCharge: "Faktiskā cena mainās tikai pēc uzlādes; prognoze izmanto plānotās uzlādes",
     batteryPriceAria: "Vidējā baterijas enerģijas cena",
@@ -152,6 +153,7 @@ const TRANSLATIONS = {
     tripCount: "Trips",
     monthlyHistoryEmpty: "No saved monthly cost history yet.",
     savedMonths: "{count} months",
+    allMonthsTotal: "All months total",
     batteryUnitCost: "Battery kWh unit cost",
     afterEachCharge: "Actual cost changes only after charging; forecast uses planned charging",
     batteryPriceAria: "Average battery energy price",
@@ -217,6 +219,7 @@ const batteryCanvas = document.getElementById("batteryChart");
 const monthlyRowsEl = document.getElementById("monthlyRows");
 const monthlyEmptyEl = document.getElementById("monthlyEmpty");
 const monthlySummaryEl = document.getElementById("monthlySummary");
+const monthlyTotalsEl = document.getElementById("monthlyTotals");
 const actualRateToggleEl = document.getElementById("actualRateToggle");
 const forecastRateToggleEl = document.getElementById("forecastRateToggle");
 const methodEl = document.getElementById("method");
@@ -1371,6 +1374,20 @@ function aggregateMonthly(days) {
     .sort((left, right) => right.key.localeCompare(left.key));
 }
 
+function summarizeMonthlyHistory(months) {
+  const total = months.reduce((sum, month) => ({
+    km: sum.km + month.km,
+    energy: sum.energy + month.energy,
+    cost: sum.cost + month.cost,
+    trips: sum.trips + month.trips,
+  }), { km: 0, energy: 0, cost: 0, trips: 0 });
+  return {
+    ...total,
+    consumption: total.km > 0 ? total.energy / total.km * 100 : NaN,
+    costPer100: total.km > 0 ? total.cost / total.km * 100 : NaN,
+  };
+}
+
 async function syncCostHistory(trips) {
   const liveDays = groupDaily(trips);
   try {
@@ -1616,6 +1633,8 @@ function renderMonthlyHistory(days) {
   monthlyRowsEl.replaceChildren();
   monthlyEmptyEl.hidden = months.length > 0;
   monthlySummaryEl.textContent = t("savedMonths", { count: months.length });
+  monthlyTotalsEl.replaceChildren();
+  monthlyTotalsEl.hidden = months.length === 0;
 
   for (const month of months) {
     const row = document.createElement("tr");
@@ -1629,6 +1648,20 @@ function renderMonthlyHistory(days) {
       <td><strong>${formatNumber(month.costPer100, 2)}</strong></td>
     `;
     monthlyRowsEl.appendChild(row);
+  }
+  if (months.length) {
+    const total = summarizeMonthlyHistory(months);
+    monthlyTotalsEl.innerHTML = `
+      <tr>
+        <td>${t("allMonthsTotal")}</td>
+        <td>${formatNumber(total.trips, 0)}</td>
+        <td>${formatNumber(total.km, 1)}</td>
+        <td>${formatNumber(total.energy, 2)}</td>
+        <td>${formatNumber(total.consumption, 1)}</td>
+        <td>${formatNumber(total.cost, 2)}</td>
+        <td><strong>${formatNumber(total.costPer100, 2)}</strong></td>
+      </tr>
+    `;
   }
 }
 
