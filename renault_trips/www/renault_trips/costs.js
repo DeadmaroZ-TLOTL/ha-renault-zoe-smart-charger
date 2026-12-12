@@ -1331,6 +1331,10 @@ function mergeDailyCostRows(...groups) {
   );
 }
 
+function canReplaceCostDay(existingDay, liveDay) {
+  return !existingDay || (!liveDay.reconstructedOnly && liveDay.trips >= existingDay.trips);
+}
+
 function mergePersistedAndLiveCostRows(persistedRows, liveRows) {
   const merged = new Map(
     normalizeCostDays(persistedRows).map((row) => [row.key, row]),
@@ -1338,7 +1342,7 @@ function mergePersistedAndLiveCostRows(persistedRows, liveRows) {
   for (const liveRow of Array.isArray(liveRows) ? liveRows : []) {
     const normalized = normalizeCostDays([liveRow])[0];
     if (!normalized) continue;
-    if (!merged.has(normalized.key) || !liveRow.reconstructedOnly) {
+    if (canReplaceCostDay(merged.get(normalized.key), liveRow)) {
       merged.set(normalized.key, normalized);
     }
   }
@@ -1399,9 +1403,9 @@ async function syncCostHistory(trips) {
       "/api/zoe_new_extended/cost_history",
     );
     existingDays = normalizeCostDays(existingResponse.days);
-    const existingKeys = new Set(existingDays.map((day) => day.key));
+    const existingByKey = new Map(existingDays.map((day) => [day.key, day]));
     const requestDays = liveDays
-      .filter((day) => !day.reconstructedOnly || !existingKeys.has(day.key))
+      .filter((day) => canReplaceCostDay(existingByKey.get(day.key), day))
       .map((day) => ({
         day: day.key,
         km: day.km,

@@ -52,3 +52,13 @@ def normalize_cost_days(records: Iterable[Mapping[str, Any]]) -> list[dict[str, 
         }
 
     return [normalized[day] for day in sorted(normalized)]
+
+
+def merge_cost_days(existing: Iterable[Mapping[str, Any]], fresh: Iterable[Mapping[str, Any]]) -> list[dict[str, Any]]:
+    """Keep a retained day when a client only has a subset of its trips."""
+    merged = {record['day']: record for record in normalize_cost_days(existing)}
+    for record in normalize_cost_days(fresh):
+        previous = merged.get(record['day'])
+        if previous is None or record['trips'] >= previous['trips']:
+            merged[record['day']] = record
+    return [merged[day] for day in sorted(merged)]

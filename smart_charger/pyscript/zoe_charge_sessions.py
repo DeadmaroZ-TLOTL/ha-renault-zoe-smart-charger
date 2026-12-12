@@ -63,7 +63,7 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v17_mobilly_wh_precision"
+PYSCRIPT_REVISION = "provider_attribution_v18_retained_cost_history"
 
 _refresh_in_progress = False
 
@@ -73,8 +73,12 @@ def _refresh_location_evidence():
     from importlib import reload
     import custom_components.zoe_new_extended.charging_session_evidence as evidence
     import custom_components.zoe_new_extended.mobilly_data as mobilly_data
+    import custom_components.zoe_new_extended.cost_history_data as cost_data
+    import custom_components.zoe_new_extended.cost_history as cost_history
     reload(evidence)
     reload(mobilly_data)
+    reload(cost_data)
+    reload(cost_history)
     return (evidence.location_evidence, evidence.guard_home_prices,
             evidence.load_historical_tariff_cutoff, evidence.apply_session_tariff_overrides)
 

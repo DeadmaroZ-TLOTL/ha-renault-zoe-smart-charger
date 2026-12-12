@@ -15,7 +15,7 @@ from homeassistant.core import HomeAssistant
 from homeassistant.helpers.storage import Store
 
 from .const import DOMAIN
-from .cost_history_data import normalize_cost_days
+from .cost_history_data import merge_cost_days, normalize_cost_days
 
 _LOGGER = logging.getLogger(__name__)
 
@@ -61,16 +61,16 @@ async def _async_merge_cost_days(
     lock = domain_data.setdefault(COST_HISTORY_LOCK, asyncio.Lock())
     async with lock:
         cached = await _async_load_cost_days(hass)
-        for record in normalize_cost_days(records):
-            cached[record["day"]] = record
+        merged = {record["day"]: record for record in merge_cost_days(cached.values(), records)}
 
         await domain_data[COST_HISTORY_STORE].async_save(
             {
-                "days": cached,
+                "days": merged,
                 "saved_at": datetime.now(UTC).isoformat(),
             }
         )
-        return [cached[day] for day in sorted(cached)]
+        domain_data[COST_HISTORY_CACHE] = merged
+        return [merged[day] for day in sorted(merged)]
 
 
 class ZoeNewCostHistoryView(HomeAssistantView):

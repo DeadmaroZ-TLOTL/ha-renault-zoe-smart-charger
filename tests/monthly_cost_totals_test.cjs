@@ -32,7 +32,7 @@ assert.ok(normalizeStart >= 0 && normalizeEnd > normalizeStart);
 assert.ok(helpersStart >= 0 && helpersEnd > helpersStart);
 assert.ok(renderStart >= 0 && renderEnd > renderStart);
 vm.runInContext(source.slice(normalizeStart, normalizeEnd)
-  + source.slice(source.indexOf("function mergeDailyCostRows("), source.indexOf("function mergePersistedAndLiveCostRows("))
+  + source.slice(source.indexOf("function mergeDailyCostRows("), source.indexOf("function aggregateMonthly("))
   + source.slice(helpersStart, helpersEnd) + source.slice(renderStart, renderEnd)
   + "\nthis.helpers = { aggregateMonthly, summarizeMonthlyHistory, renderMonthlyHistory };", context);
 
@@ -93,7 +93,7 @@ const syncStart = source.indexOf("async function syncCostHistory(");
 const syncEnd = source.indexOf("function formatNumber(", syncStart);
 assert.ok(syncStart >= 0 && syncEnd > syncStart);
 vm.runInContext(source.slice(syncStart, syncEnd) + "\nthis.sync = syncCostHistory;", context);
-context.groupDaily = rows => rows;
+context.groupDaily = rows => rows.map(row => ({ ...row, key: row.key || row.day }));
 
 async function testFailedSaveKeepsStoredMonths() {
   const saved = [
@@ -118,6 +118,23 @@ async function testFailedSaveKeepsStoredMonths() {
   const total = context.helpers.summarizeMonthlyHistory(context.helpers.aggregateMonthly(result));
   assert.equal(total.km, 550);
   assert.equal(total.cost, 19);
+
+  let submitted;
+  context.haFetch = async (path, options) => {
+    if (!options) return { days: saved };
+    submitted = options.body.days;
+    return { days: [...saved, ...submitted] };
+  };
+  const successful = await context.sync(live);
+  assert.equal(submitted.length, 1, "A partial older day must not be sent over a fuller retained day");
+  assert.equal(submitted[0].day, "2026-12-12");
+  assert.equal(successful.find(row => row.key === "2026-08-15").km, 400);
+
+  const correction = [{ day: "2026-08-15", km: 400, energy: 60, cost: 14, trips: 8 }];
+  const corrected = await context.sync(correction);
+  assert.equal(submitted.length, 1, "A full day's corrected cost remains updatable");
+  assert.equal(submitted[0].cost_eur, 14);
+  assert.equal(corrected.find(row => row.key === "2026-08-15").cost, 14);
 
   context.haFetch = async () => { throw new Error("GET unavailable"); };
   const withoutArchive = await context.sync(live);
