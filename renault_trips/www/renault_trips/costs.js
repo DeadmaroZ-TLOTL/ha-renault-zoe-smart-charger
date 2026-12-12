@@ -219,7 +219,10 @@ const batteryCanvas = document.getElementById("batteryChart");
 const monthlyRowsEl = document.getElementById("monthlyRows");
 const monthlyEmptyEl = document.getElementById("monthlyEmpty");
 const monthlySummaryEl = document.getElementById("monthlySummary");
-const monthlyTotalsEl = document.getElementById("monthlyTotals");
+const monthlyTotalsEl = document.getElementById("monthlyTotals")
+  || monthlyRowsEl.closest("table").createTFoot();
+monthlyTotalsEl.id = "monthlyTotals";
+monthlyTotalsEl.hidden = true;
 const actualRateToggleEl = document.getElementById("actualRateToggle");
 const forecastRateToggleEl = document.getElementById("forecastRateToggle");
 const methodEl = document.getElementById("method");
@@ -1390,11 +1393,12 @@ function summarizeMonthlyHistory(months) {
 
 async function syncCostHistory(trips) {
   const liveDays = groupDaily(trips);
+  let existingDays = [];
   try {
     const existingResponse = await haFetch(
       "/api/zoe_new_extended/cost_history",
     );
-    const existingDays = normalizeCostDays(existingResponse.days);
+    existingDays = normalizeCostDays(existingResponse.days);
     const existingKeys = new Set(existingDays.map((day) => day.key));
     const requestDays = liveDays
       .filter((day) => !day.reconstructedOnly || !existingKeys.has(day.key))
@@ -1414,7 +1418,8 @@ async function syncCostHistory(trips) {
     return mergePersistedAndLiveCostRows(persistedDays, liveDays);
   } catch (error) {
     console.debug("Persistent cost history is unavailable", error);
-    return liveDays;
+    // A failed save must not discard the longer history already read from HA.
+    return mergeDailyCostRows(liveDays, existingDays);
   }
 }
 

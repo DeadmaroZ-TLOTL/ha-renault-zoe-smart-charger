@@ -32,6 +32,7 @@ assert.ok(normalizeStart >= 0 && normalizeEnd > normalizeStart);
 assert.ok(helpersStart >= 0 && helpersEnd > helpersStart);
 assert.ok(renderStart >= 0 && renderEnd > renderStart);
 vm.runInContext(source.slice(normalizeStart, normalizeEnd)
+  + source.slice(source.indexOf("function mergeDailyCostRows("), source.indexOf("function mergePersistedAndLiveCostRows("))
   + source.slice(helpersStart, helpersEnd) + source.slice(renderStart, renderEnd)
   + "\nthis.helpers = { aggregateMonthly, summarizeMonthlyHistory, renderMonthlyHistory };", context);
 
@@ -62,6 +63,23 @@ assert.match(html, /<tfoot id="monthlyTotals" hidden><\/tfoot>/);
 assert.match(source, /allMonthsTotal: "All months total"/);
 assert.match(source, /allMonthsTotal: "Visi mēneši kopā"/);
 
+const footerInitStart = source.indexOf("const monthlyTotalsEl =");
+const footerInitEnd = source.indexOf("monthlyTotalsEl.hidden = true;", footerInitStart)
+  + "monthlyTotalsEl.hidden = true;".length;
+for (const cachedHtml of [true, false]) {
+  let created = 0;
+  const footer = {};
+  const initContext = {
+    document: { getElementById: () => cachedHtml ? null : footer },
+    monthlyRowsEl: { closest: () => ({ createTFoot: () => { created += 1; return footer; } }) },
+  };
+  vm.createContext(initContext);
+  vm.runInContext(source.slice(footerInitStart, footerInitEnd), initContext);
+  assert.equal(footer.id, "monthlyTotals");
+  assert.equal(footer.hidden, true);
+  assert.equal(created, cachedHtml ? 1 : 0);
+}
+
 context.helpers.renderMonthlyHistory([]);
 assert.equal(context.monthlyTotalsEl.hidden, true);
 assert.equal(context.monthlyTotalsEl.innerHTML, "");
@@ -70,3 +88,40 @@ assert.ok(Number.isNaN(stationary.costPer100));
 assert.ok(Number.isNaN(stationary.consumption));
 assert.equal(stationary.cost, 0);
 console.log("Monthly cost totals tests passed");
+
+const syncStart = source.indexOf("async function syncCostHistory(");
+const syncEnd = source.indexOf("function formatNumber(", syncStart);
+assert.ok(syncStart >= 0 && syncEnd > syncStart);
+vm.runInContext(source.slice(syncStart, syncEnd) + "\nthis.sync = syncCostHistory;", context);
+context.groupDaily = rows => rows;
+
+async function testFailedSaveKeepsStoredMonths() {
+  const saved = [
+    { day: "2026-07-15", km: 100, energy_kwh: 20, cost_eur: 4, trips: 4 },
+    { day: "2026-08-15", km: 400, energy_kwh: 60, cost_eur: 12, trips: 8 },
+  ];
+  let calls = 0;
+  context.haFetch = async (path, options) => {
+    calls += 1;
+    if (options?.method === "POST") throw new Error("500 Internal Server Error");
+    return { days: saved };
+  };
+  const live = [
+    { day: "2026-08-15", km: 20, energy: 5, cost: 1, trips: 1 },
+    { day: "2026-12-12", km: 50, energy: 10, cost: 3, trips: 2 },
+  ];
+  const result = await context.sync(live);
+  assert.equal(calls, 2);
+  assert.equal(result.length, 3);
+  assert.equal(result[0].key, "2026-07-15");
+  assert.equal(result[1].km, 400, "Failed saves must not replace retained totals with partial live data");
+  const total = context.helpers.summarizeMonthlyHistory(context.helpers.aggregateMonthly(result));
+  assert.equal(total.km, 550);
+  assert.equal(total.cost, 19);
+
+  context.haFetch = async () => { throw new Error("GET unavailable"); };
+  const withoutArchive = await context.sync(live);
+  assert.equal(withoutArchive.length, 2);
+  console.log("Monthly history failed-save preservation tests passed");
+}
+testFailedSaveKeepsStoredMonths().catch(error => { console.error(error); process.exitCode = 1; });
