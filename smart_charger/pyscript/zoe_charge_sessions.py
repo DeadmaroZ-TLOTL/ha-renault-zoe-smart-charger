@@ -63,7 +63,7 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v18_retained_cost_history"
+PYSCRIPT_REVISION = "provider_attribution_v19_gps_station_hints"
 
 _refresh_in_progress = False
 
@@ -106,12 +106,33 @@ def _attributes(result):
 
 
 async def _session_provider_overrides():
-    """Read private, user-confirmed attribution corrections from HA config."""
+    """Read private session corrections and station hints from HA config."""
     path = Function.hass.config.path(SESSION_PROVIDER_OVERRIDES_FILE)
     return await Function.hass.async_add_executor_job(
         load_session_provider_overrides,
         path,
     )
+
+
+@pyscript_compile
+def _apply_gps_station_hints(sessions, hints):
+    """A GPS station match is not evidence of payment, tariff or metered energy."""
+    names = {}
+    for hint in hints:
+        name = str(hint.get("station_name") or "").strip()
+        if name and hint.get("start") and hint.get("end"):
+            names.setdefault((hint["start"], hint["end"]), set()).add(name)
+    for row in sessions:
+        matches = names.get((row.get("start"), row.get("end")))
+        if (not matches or len(matches) != 1
+                or row.get("charging_location_reason") != "historical_gps_away_from_home"
+                or row.get("price_source") != "away_tariff_unknown"
+                or row.get("station_name") or row.get("provider_reported_energy")
+                or row.get("provider_reported_cost") or row.get("total_cost_eur") is not None):
+            continue
+        row.update(station_name=next(iter(matches)) + " (GPS)",
+                   charging_location_type="public", charging_location_reason="historical_gps_station_match",
+                   price_source="public_tariff_unknown")
 
 
 def _apply_confirmed_tariff_locations(sessions, overrides, zones):
@@ -1178,7 +1199,9 @@ async def zoe_charge_sessions_update():
         costed_fragments = meaningful_sessions
         meaningful_sessions = combine_charge_fragments(meaningful_sessions)
         meaningful_sessions = reconcile_combined_fields(meaningful_sessions, costed_fragments)
-        provider_overrides = await _session_provider_overrides()
+        corrections = await _session_provider_overrides()
+        station_hints = [c for c in corrections if c.get("kind") == "gps_station"]
+        provider_overrides = [c for c in corrections if c.get("kind") != "gps_station"]
         meaningful_sessions = location_evidence(meaningful_sessions, location_context['points'], location_context['zones'])
         meaningful_sessions = _apply_confirmed_tariff_locations(meaningful_sessions, provider_overrides, location_context['zones'])
         historical_tariff_cutoff = await Function.hass.async_add_executor_job(
@@ -1194,6 +1217,7 @@ async def zoe_charge_sessions_update():
         )
         meaningful_sessions = _finalise_operator_evidence(meaningful_sessions)
         meaningful_sessions = apply_session_tariff_overrides(meaningful_sessions, provider_overrides)
+        _apply_gps_station_hints(meaningful_sessions, station_hints)
         visible_sessions = [
             item
             for item in meaningful_sessions

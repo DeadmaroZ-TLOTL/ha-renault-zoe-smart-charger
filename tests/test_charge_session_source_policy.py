@@ -16,6 +16,7 @@ SCRIPT_PATH = (
 )
 FUNCTIONS = {
     "_add_session_cost",
+    "_apply_gps_station_hints",
     "_is_exact_provider_session",
     "_inherit_stored_exact_provider_sessions",
 }
@@ -54,6 +55,29 @@ class ChargeSessionSourcePolicyTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.functions = _load_functions()
+
+    def test_station_hint_only_labels_the_matching_unknown_public_session(self):
+        bounds = dict(start="2026-03-01T10:00:00Z", end="2026-03-01T10:10:00Z")
+        hint = dict(bounds, kind="gps_station", station_name="Example", total_cost_eur=0)
+        row = dict(bounds, charging_location_reason="historical_gps_away_from_home",
+                   price_source="away_tariff_unknown", total_cost_eur=None, grid_energy_kwh=3.12)
+        other = [dict(row, end="2026-03-01T10:12:00Z"), dict(row, price_source="home_nord_pool"),
+                 dict(row, charging_location_reason="no_gps"), dict(row, station_name="Other"),
+                 dict(row, provider_reported_energy=True), dict(row, total_cost_eur=0),
+                 dict(row, provider_reported_cost=True, price_source="mobilly", total_cost_eur=1.2)]
+        before = [dict(item) for item in other]
+        apply = self.functions["_apply_gps_station_hints"]
+        ambiguous = dict(row)
+        apply([ambiguous], [hint, dict(hint, station_name="Another")])
+        self.assertEqual(ambiguous, row)
+        apply([row, *other], [hint])
+        self.assertEqual(other, before)
+        self.assertEqual(row["station_name"], "Example (GPS)")
+        self.assertEqual(row["charging_location_type"], "public")
+        self.assertEqual(row["price_source"], "public_tariff_unknown")
+        self.assertIsNone(row["total_cost_eur"])
+        self.assertNotIn("payment_provider", row)
+        self.assertEqual(row["grid_energy_kwh"], 3.12)
 
     def test_station_tariff_does_not_claim_elektrum_payment_provider(self) -> None:
         self.functions["_weighted_price"] = lambda *_args: (
