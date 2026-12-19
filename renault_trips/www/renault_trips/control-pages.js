@@ -64,6 +64,7 @@ const I18N = {
     currentPrice: "Pašreizējā cena",
     location: "Atrašanās vieta",
     showVehicleMap: "Rādīt auto kartē",
+    showOnMap: "Rādīt kartē",
     elektrumStation: "Elektrum Drive stacija",
     effectivePrice: "Faktiskā uzlādes cena",
     notDetected: "Nav noteikta",
@@ -257,6 +258,7 @@ const I18N = {
     currentPrice: "Current price",
     location: "Location",
     showVehicleMap: "Show vehicle on map",
+    showOnMap: "Show on map",
     elektrumStation: "Elektrum Drive station",
     effectivePrice: "Effective charging price",
     notDetected: "Not detected",
@@ -653,6 +655,7 @@ const clearDateEl = document.getElementById("clearDate");
 const settingsEl = document.getElementById("settings");
 const entitySettingsEl = document.getElementById("entitySettings");
 const reloadEl = document.getElementById("reload");
+const vehicleMapEl = document.getElementById("showVehicleMap");
 const reloadLabelEl = document.getElementById("reloadLabel");
 const detailTitleEl = document.getElementById("detailTitle");
 const detailSubtitleEl = document.getElementById("detailSubtitle");
@@ -1324,20 +1327,24 @@ function itemIsVisible(item) {
   return true;
 }
 
+function openVehicleMap() {
+  if (window.parent === window) window.location.assign("./index.html?v=2.3.9#location");
+  else navigateDashboard("/renault-trips/default#location");
+}
+
 function renderVehicleLocation(button) {
   const position = window.RenaultLocation.describe(currentStates, language);
   button.classList.add("location-metric");
   button.disabled = !position;
   button.title = position ? t("showVehicleMap") : t("unavailable");
+  vehicleMapEl.disabled = button.disabled;
+  vehicleMapEl.title = button.title;
   button.innerHTML = `
     <span class="metric-label">${escapeHtml(position?.title || t("location"))}</span>
     <strong class="metric-value">${escapeHtml(position?.label || t("unavailable"))}</strong>
     <span class="metric-note">${escapeHtml(position?.note || "")}</span>
     <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`;
-  button.onclick = () => {
-    if (window.parent === window) window.location.assign("./index.html?v=2.3.8#location");
-    else navigateDashboard("/renault-trips/default#location");
-  };
+  button.onclick = openVehicleMap;
 }
 
 function renderMetrics() {
@@ -1675,6 +1682,7 @@ function applyLanguage() {
   pageTitleEl.textContent = t(pageConfig.titleKey);
   pageSubtitleEl.textContent = t(pageConfig.subtitleKey);
   reloadLabelEl.textContent = t("refresh");
+  vehicleMapEl.querySelector("span").textContent = t("showOnMap");
   settingsEl.title = t("settings");
   settingsEl.setAttribute("aria-label", t("settings"));
   entitySettingsEl.title = t("entitySettings");
@@ -2715,6 +2723,10 @@ document.querySelectorAll("a.settings-link").forEach((link) => {
 });
 applyLanguage();
 reloadEl.addEventListener("click", reloadAll);
+if (PAGE === "charging") {
+  vehicleMapEl.hidden = false;
+  vehicleMapEl.addEventListener("click", openVehicleMap);
+}
 document.addEventListener("visibilitychange", () => {
   if (!document.hidden && PAGE === "charging") loadCurrent(true);
 });

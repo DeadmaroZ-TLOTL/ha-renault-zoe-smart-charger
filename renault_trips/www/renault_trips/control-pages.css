@@ -247,6 +247,10 @@ button.metric:hover {
   line-height: 1.3;
 }
 
+#showVehicleMap[hidden] {
+  display: none;
+}
+
 .control-app .metrics.charging-metrics {
   grid-template-columns: repeat(6, minmax(0, 1fr));
 }

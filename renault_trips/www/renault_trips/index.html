@@ -427,6 +427,10 @@
         <a id="settings" class="icon-command settings-link" href="/config/integrations/integration/zoe_new_extended" target="_top" title="Iestatījumi" aria-label="Iestatījumi">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M12 15.5a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7Z"/><path d="M19.4 15a1.7 1.7 0 0 0 .34 1.88l.06.06-2.83 2.83-.06-.06A1.7 1.7 0 0 0 15 19.4a1.7 1.7 0 0 0-1 .6 1.7 1.7 0 0 0-.4 1.1V21h-4v-.09A1.7 1.7 0 0 0 8.55 19.4a1.7 1.7 0 0 0-1.88.34l-.06.06-2.83-2.83.06-.06A1.7 1.7 0 0 0 4.6 15a1.7 1.7 0 0 0-.6-1 1.7 1.7 0 0 0-1.1-.4H3v-4h.09A1.7 1.7 0 0 0 4.6 8.55a1.7 1.7 0 0 0-.34-1.88l-.06-.06 2.83-2.83.06.06A1.7 1.7 0 0 0 9 4.6a1.7 1.7 0 0 0 1-.6 1.7 1.7 0 0 0 .4-1.1V3h4v.09A1.7 1.7 0 0 0 15.45 4.6a1.7 1.7 0 0 0 1.88-.34l.06-.06 2.83 2.83-.06.06A1.7 1.7 0 0 0 19.4 9c.15.37.36.7.64.98.3.28.68.43 1.07.43H21v4h-.09A1.7 1.7 0 0 0 19.4 15Z"/></svg>
         </a>
+        <button id="showVehicleMap" class="primary" type="button" data-i18n-title="showLocation" disabled>
+          <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>
+          <span data-i18n="showOnMap">Rādīt kartē</span>
+        </button>
         <button class="primary" id="reload" type="button">
           <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 11a8.1 8.1 0 1 0-2.37 5.73"/><path d="M20 4v7h-7"/></svg>
           <span data-i18n="refresh">Atjaunot</span>
@@ -517,6 +521,7 @@
         pageSubtitle: "Automātiski braucieni, enerģija un maršruti.",
         updating: "Atjaunoju...",
         showHistory: "Rādīt vēsturi", showLocation: "Rādīt atrašanās vietu kartē",
+        showOnMap: "Rādīt kartē",
         battery: "Baterija", range: "Atlikums", mileage: "Nobraukums",
         location: "Atrašanās vieta", chargeState: "Uzlādes stāvoklis",
         plug: "Spraudnis", charging: "Uzlāde", climate: "Klimats",
@@ -549,6 +554,7 @@
         pageSubtitle: "Automatic trips, energy and routes.",
         updating: "Updating...",
         showHistory: "Show history", showLocation: "Show location on map",
+        showOnMap: "Show on map",
         battery: "Battery", range: "Range", mileage: "Mileage",
         location: "Location", chargeState: "Charge state", plug: "Plug",
         charging: "Charging", climate: "Climate", startClimate: "Start climate",
@@ -792,6 +798,8 @@
       if (request !== locationRequest) return;
       currentVehicleLocation = describe(hass?.connected === false ? {} : states, language);
       document.getElementById("vehicleLocation").disabled = !currentVehicleLocation;
+      document.getElementById("showVehicleMap").disabled = !currentVehicleLocation;
+      document.getElementById("showVehicleMap").title = currentVehicleLocation ? t("showLocation") : t("unavailable");
       document.getElementById("vLocationTitle").textContent = currentVehicleLocation?.title || t("location");
       document.getElementById("vLocation").textContent = currentVehicleLocation?.label || t("unavailable");
       document.getElementById("vLocationTime").textContent = currentVehicleLocation?.note || "";
@@ -1841,6 +1849,7 @@
       },
     });
     document.getElementById("vehicleLocation").addEventListener("click", showVehicleLocation);
+    document.getElementById("showVehicleMap").addEventListener("click", showVehicleLocation);
     document.querySelectorAll("[data-history-entity]").forEach((button) => {
       button.addEventListener("click", () => showEntityHistory(button.dataset.historyEntity));
     });
