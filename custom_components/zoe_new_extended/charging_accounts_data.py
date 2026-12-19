@@ -559,6 +559,10 @@ def apply_session_provider_overrides(
             session["provider_allocation_fraction"] = 1.0
             session["provider_split_session_count"] = 1
 
+        if override.get("provider_account_id") and override.get("provider_account_name"):
+            session["provider_account_id"] = override["provider_account_id"]
+            session["provider_account_name"] = override["provider_account_name"]
+
         for field in (
             "provider_transaction_id",
             "provider_session_id",

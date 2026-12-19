@@ -791,6 +791,26 @@ class ChargingAccountsDataTest(unittest.TestCase):
         self.assertFalse(corrected[0]["payment_provider_confirmed"])
         self.assertTrue(corrected[0]["payment_provider_attribution_confirmed"])
 
+    def test_account_attribution_does_not_confirm_a_station_estimate(self) -> None:
+        interval = {"start": "2026-03-01T10:00:00Z", "end": "2026-03-01T10:30:00Z"}
+        session = dict(interval, grid_energy_kwh=12, total_cost_eur=4.5,
+                       price_source="station_tariff_estimate")
+        correction = dict(interval, provider="Example", provider_account_id="second",
+                          provider_account_name="Example 2", price_source=session["price_source"])
+        result, = charging_data.apply_session_provider_overrides([session], [correction])
+        self.assertEqual(result["provider_account_id"], "second")
+        self.assertEqual(result["provider_account_name"], "Example 2")
+        self.assertTrue(result["payment_provider_attribution_confirmed"])
+        self.assertFalse(result["payment_provider_confirmed"])
+        self.assertFalse(result["provider_reported_energy"])
+        self.assertFalse(result["provider_reported_cost"])
+        for field in session:
+            self.assertEqual(result[field], session[field])
+        receipt = dict(session, provider_account_id="actual", provider_reported_cost=True,
+                       total_cost_eur=4.25)
+        self.assertEqual(charging_data.apply_session_provider_overrides([receipt], [correction]),
+                         [receipt])
+
     def test_user_confirmed_ignitis_replaces_home_nordpool_attribution(self) -> None:
         sessions = [
             {

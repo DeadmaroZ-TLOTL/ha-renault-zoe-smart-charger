@@ -14,7 +14,6 @@ from homeassistant.components.recorder.history import get_significant_states
 from homeassistant.helpers.aiohttp_client import async_get_clientsession
 
 from custom_components.zoe_new_extended.charging_accounts_data import (
-    apply_session_provider_overrides,
     combine_charge_fragments,
     load_session_provider_overrides,
 )
@@ -63,7 +62,7 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v19_gps_station_hints"
+PYSCRIPT_REVISION = "provider_attribution_v20_account_labels"
 
 _refresh_in_progress = False
 
@@ -71,20 +70,23 @@ _refresh_in_progress = False
 @pyscript_executor
 def _refresh_location_evidence():
     from importlib import reload
+    import custom_components.zoe_new_extended.charging_accounts_data as accounts
     import custom_components.zoe_new_extended.charging_session_evidence as evidence
     import custom_components.zoe_new_extended.mobilly_data as mobilly_data
     import custom_components.zoe_new_extended.cost_history_data as cost_data
     import custom_components.zoe_new_extended.cost_history as cost_history
+    reload(accounts)
     reload(evidence)
     reload(mobilly_data)
     reload(cost_data)
     reload(cost_history)
     return (evidence.location_evidence, evidence.guard_home_prices,
-            evidence.load_historical_tariff_cutoff, evidence.apply_session_tariff_overrides)
+            evidence.load_historical_tariff_cutoff, evidence.apply_session_tariff_overrides,
+            accounts.apply_session_provider_overrides)
 
 
 (location_evidence, guard_home_prices, load_historical_tariff_cutoff,
- apply_session_tariff_overrides) = _refresh_location_evidence()
+ apply_session_tariff_overrides, apply_session_provider_overrides) = _refresh_location_evidence()
 
 
 @pyscript_compile

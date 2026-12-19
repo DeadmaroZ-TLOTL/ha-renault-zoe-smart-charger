@@ -2435,6 +2435,9 @@ function sessionPriceSourceLabel(session) {
     return session.payment_provider || session.provider;
   }
   if (["elektrum_drive", "station_tariff_estimate"].includes(session.price_source)) {
+    if (session.payment_provider_attribution_confirmed && session.provider_account_name) {
+      return `${session.provider_account_name} · ${t("stationTariffEstimate")}`;
+    }
     return t("stationTariffEstimate");
   }
   if (session.price_source === "elektrum_drive_app") return t("elektrumDriveApp");
