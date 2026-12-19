@@ -12,6 +12,7 @@ The default page expects:
 | Purpose | Entity |
 | --- | --- |
 | Position | `device_tracker.location` |
+| Vehicle GPS timestamp | `sensor.last_location_activity` |
 | Odometer | `sensor.mileage` |
 | Battery SOC | `sensor.battery` |
 | Remaining range | `sensor.battery_autonomy` |

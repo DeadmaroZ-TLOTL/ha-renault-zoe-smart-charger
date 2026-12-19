@@ -247,6 +247,44 @@ button.metric:hover {
   line-height: 1.3;
 }
 
+.control-app .metrics.charging-metrics {
+  grid-template-columns: repeat(6, minmax(0, 1fr));
+}
+
+.charging-metrics .location-metric {
+  position: relative;
+  grid-column: span 2;
+  padding-right: 40px;
+}
+
+.location-metric svg {
+  position: absolute;
+  right: 12px;
+  top: 12px;
+  width: 20px;
+  height: 20px;
+  color: var(--accent);
+  fill: none;
+  stroke: currentColor;
+  stroke-width: 1.8;
+}
+
+@media (max-width: 1220px) {
+  .control-app .metrics.charging-metrics {
+    grid-template-columns: repeat(4, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 760px) {
+  .control-app .metrics.charging-metrics {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .charging-metrics .location-metric {
+    order: -1;
+  }
+}
+
 .actions {
   display: flex;
   flex-wrap: wrap;

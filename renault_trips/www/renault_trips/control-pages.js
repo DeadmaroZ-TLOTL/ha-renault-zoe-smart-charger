@@ -63,6 +63,7 @@ const I18N = {
     chargingMode: "Uzlādes režīms",
     currentPrice: "Pašreizējā cena",
     location: "Atrašanās vieta",
+    showVehicleMap: "Rādīt auto kartē",
     elektrumStation: "Elektrum Drive stacija",
     effectivePrice: "Faktiskā uzlādes cena",
     notDetected: "Nav noteikta",
@@ -255,6 +256,7 @@ const I18N = {
     chargingMode: "Charging mode",
     currentPrice: "Current price",
     location: "Location",
+    showVehicleMap: "Show vehicle on map",
     elektrumStation: "Elektrum Drive station",
     effectivePrice: "Effective charging price",
     notDetected: "Not detected",
@@ -408,6 +410,7 @@ const CONFIG = {
       ["sensor.battery_autonomy", "range"],
       ["sensor.mileage", "mileage"],
       ["sensor.zoe_calculated_charging_power", "calculatedPower"],
+      [window.RenaultLocation.trackerId, "location", { display: "vehicleLocation" }],
       ["sensor.battery", "estimatedFullAt", { display: "estimatedFull" }],
       ["sensor.charge_state", "chargeState"],
       ["sensor.plug_state", "plugState"],
@@ -1321,8 +1324,25 @@ function itemIsVisible(item) {
   return true;
 }
 
+function renderVehicleLocation(button) {
+  const position = window.RenaultLocation.describe(currentStates, language);
+  button.classList.add("location-metric");
+  button.disabled = !position;
+  button.title = position ? t("showVehicleMap") : t("unavailable");
+  button.innerHTML = `
+    <span class="metric-label">${escapeHtml(position?.title || t("location"))}</span>
+    <strong class="metric-value">${escapeHtml(position?.label || t("unavailable"))}</strong>
+    <span class="metric-note">${escapeHtml(position?.note || "")}</span>
+    <svg viewBox="0 0 24 24" aria-hidden="true"><path d="M20 10c0 5-8 12-8 12S4 15 4 10a8 8 0 1 1 16 0Z"/><circle cx="12" cy="10" r="3"/></svg>`;
+  button.onclick = () => {
+    if (window.parent === window) window.location.assign("./index.html?v=2.3.8#location");
+    else navigateDashboard("/renault-trips/default#location");
+  };
+}
+
 function renderMetrics() {
   metricsEl.replaceChildren();
+  metricsEl.classList.toggle("charging-metrics", PAGE === "charging");
   for (const [entityId, labelKey, options = {}] of pageConfig.metrics) {
     const state = stateFor(entityId);
     const button = document.createElement("button");
@@ -1330,6 +1350,11 @@ function renderMetrics() {
     button.className = "metric";
     button.dataset.entity = entityId;
     button.title = entityId;
+    if (options.display === "vehicleLocation") {
+      renderVehicleLocation(button);
+      metricsEl.append(button);
+      continue;
+    }
     const changed = options.display === "estimatedFull"
       ? Math.max(
         stateTime(state),
@@ -2587,6 +2612,7 @@ async function loadCurrent(silent = false) {
   ) return;
   loading = true;
   if (!silent) setStatus(t("loading"));
+  let receivedStates = false;
   try {
     const hass = await getParentHass();
     if (hass?.states) {
@@ -2599,6 +2625,12 @@ async function loadCurrent(silent = false) {
       const live = await haFetch("/api/states/sensor.immax_ev_charger_realtime_data");
       currentStates = { ...currentStates, [live.entity_id]: live };
     }
+    if (PAGE === "charging" && hass?.connected === false) {
+      currentStates = { ...currentStates, [window.RenaultLocation.trackerId]: null };
+    }
+    receivedStates = true;
+    applyConfiguredLanguage();
+    renderMetrics();
     if (PAGE === "charging") {
       const liveSessions = await haFetch(
         "/api/states/sensor.zoe_charge_sessions_31d_raw",
@@ -2608,8 +2640,6 @@ async function loadCurrent(silent = false) {
         [liveSessions.entity_id]: liveSessions,
       };
     }
-    applyConfiguredLanguage();
-    renderMetrics();
     renderActions();
     renderPanels();
     renderDetail();
@@ -2632,6 +2662,11 @@ async function loadCurrent(silent = false) {
       setStatus(t("updated", { time }));
     }
   } catch (error) {
+    if (!receivedStates && PAGE === "charging") {
+      currentStates = { ...currentStates, [window.RenaultLocation.trackerId]: null };
+      const locationButton = metricsEl.querySelector(".location-metric");
+      if (locationButton) renderVehicleLocation(locationButton);
+    }
     console.error(error);
     setStatus(t("loadError", { error: error.message }), true);
   } finally {
@@ -2652,7 +2687,10 @@ async function reloadAll() {
 function navigateSettings(event) {
   if (window.parent === window) return;
   event.preventDefault();
-  const path = event.currentTarget.getAttribute("href");
+  navigateDashboard(event.currentTarget.getAttribute("href"));
+}
+
+function navigateDashboard(path) {
   window.parent.history.pushState(null, "", path);
   window.parent.dispatchEvent(new window.parent.Event("location-changed"));
 }
@@ -2677,6 +2715,9 @@ document.querySelectorAll("a.settings-link").forEach((link) => {
 });
 applyLanguage();
 reloadEl.addEventListener("click", reloadAll);
+document.addEventListener("visibilitychange", () => {
+  if (!document.hidden && PAGE === "charging") loadCurrent(true);
+});
 
 window.setInterval(() => {
   if (!document.hidden) loadCurrent(true);

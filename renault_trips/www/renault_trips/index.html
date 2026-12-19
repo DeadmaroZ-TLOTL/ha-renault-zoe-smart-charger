@@ -81,6 +81,15 @@
       border-right: 1px solid var(--line);
     }
 
+    #vehicleLocation .metric-note {
+      display: block;
+      overflow-wrap: anywhere;
+    }
+
+    .trips-app #vehicleLocation strong {
+      font-size: 16px;
+    }
+
     .vehicle-stat:last-child {
       border-right: 0;
     }
@@ -431,7 +440,11 @@
       <button class="vehicle-stat metric" type="button" data-history-entity="sensor.battery" title="Rādīt vēsturi" data-i18n-title="showHistory"><span data-i18n="battery">Baterija</span><strong id="vBattery">-</strong></button>
       <button class="vehicle-stat metric" type="button" data-history-entity="sensor.battery_autonomy" title="Rādīt vēsturi" data-i18n-title="showHistory"><span data-i18n="range">Atlikums</span><strong id="vRange">-</strong></button>
       <button class="vehicle-stat metric" type="button" data-history-entity="sensor.mileage" title="Rādīt vēsturi" data-i18n-title="showHistory"><span data-i18n="mileage">Nobraukums</span><strong id="vMileage">-</strong></button>
-      <button class="vehicle-stat metric" id="vehicleLocation" type="button" title="Rādīt atrašanās vietu kartē" data-i18n-title="showLocation" disabled><span data-i18n="location">Atrašanās vieta</span><strong id="vLocation">-</strong></button>
+      <button class="vehicle-stat metric" id="vehicleLocation" type="button" title="Rādīt atrašanās vietu kartē" data-i18n-title="showLocation" disabled>
+        <span id="vLocationTitle" data-i18n="location">Atrašanās vieta</span>
+        <strong id="vLocation">-</strong>
+        <small class="metric-note" id="vLocationTime"></small>
+      </button>
       <button class="vehicle-stat metric" type="button" data-history-entity="sensor.charge_state" title="Rādīt vēsturi" data-i18n-title="showHistory"><span data-i18n="chargeState">Uzlādes stāvoklis</span><strong id="vChargeState">-</strong></button>
       <button class="vehicle-stat metric" type="button" data-history-entity="sensor.plug_state" title="Rādīt vēsturi" data-i18n-title="showHistory"><span data-i18n="plug">Spraudnis</span><strong id="vPlug">-</strong></button>
       <button class="vehicle-stat metric" type="button" data-history-entity="binary_sensor.charging" title="Rādīt vēsturi" data-i18n-title="showHistory"><span data-i18n="charging">Uzlāde</span><strong id="vCharging">-</strong></button>
@@ -485,9 +498,10 @@
   <script src="./dashboard-tabs.js?v=1.2.0"></script>
   <script src="./date-range.js?v=1.0.3"></script>
   <script src="./history-fallback.js?v=1.0.1"></script>
+  <script src="./vehicle-location.js?v=1.0.0"></script>
   <script>
     const ENTITY = {
-      location: "device_tracker.location",
+      location: window.RenaultLocation.trackerId,
       mileage: "sensor.mileage",
       battery: "sensor.battery",
       range: "sensor.battery_autonomy",
@@ -521,7 +535,6 @@
         route: "Maršruts", chooseTrip: "Izvēlies braucienu no saraksta",
         updatedAt: "Atjaunots {time}", commandError: "Komandu neizdevās izpildīt: {error}",
         routeNotFound: "Maršruts nav atrasts", vehicleLocation: "Renault Zoe atrašanās vieta",
-        vehicleLocationInfo: "{location} · atjaunots {time}",
         approximateSpeed: "Aptuvenais ātrums", allTripsInfo: "{count} braucieni · klikšķini uz maršruta, lai redzētu ātrumu",
         start: "Sākums", end: "Beigas", routeUnavailable: "{info} · ceļa maršruts nav pieejams",
         noTripsShort: "Braucienu nav", loading: "Ielādēju HA vēsturi...",
@@ -553,7 +566,6 @@
         route: "Route", chooseTrip: "Choose a trip from the list",
         updatedAt: "Updated {time}", commandError: "Command failed: {error}",
         routeNotFound: "Route not found", vehicleLocation: "Renault Zoe location",
-        vehicleLocationInfo: "{location} · updated {time}",
         approximateSpeed: "Approximate speed", allTripsInfo: "{count} trips · click a route to inspect speed",
         start: "Start", end: "End", routeUnavailable: "{info} · road route is unavailable",
         noTripsShort: "No trips", loading: "Loading HA history...",
@@ -630,6 +642,13 @@
     let trips = [];
     let routeRequestId = 0;
     let currentVehicleLocation = null;
+    let viewingLocation = window.location.hash === "#location";
+    try {
+      viewingLocation ||= window.parent.location.hash === "#location";
+    } catch { /* An external iframe can only use its own hash. */ }
+    let focusLocation = viewingLocation;
+    let vehicleMarker = null;
+    let locationRequest = 0;
     let cachedParentHass = null;
     let dateRange = null;
 
@@ -652,7 +671,6 @@
     }
 
     async function getParentHass() {
-      if (cachedParentHass?.callApi) return cachedParentHass;
       if (window.parent === window) return null;
 
       for (let attempt = 0; attempt < 20; attempt += 1) {
@@ -760,12 +778,32 @@
       return unit ? `${state.state} ${unit}` : readableState(state.state);
     }
 
+    async function loadVehicleLocation() {
+      const request = ++locationRequest;
+      const { trackerId, activityId, describe } = window.RenaultLocation;
+      const hass = await getParentHass();
+      let states = hass?.states;
+      if (!states) {
+        const results = await Promise.allSettled([trackerId, activityId].map(
+          (id) => haFetch(`/api/states/${id}`),
+        ));
+        states = { [trackerId]: results[0].value, [activityId]: results[1].value };
+      }
+      if (request !== locationRequest) return;
+      currentVehicleLocation = describe(hass?.connected === false ? {} : states, language);
+      document.getElementById("vehicleLocation").disabled = !currentVehicleLocation;
+      document.getElementById("vLocationTitle").textContent = currentVehicleLocation?.title || t("location");
+      document.getElementById("vLocation").textContent = currentVehicleLocation?.label || t("unavailable");
+      document.getElementById("vLocationTime").textContent = currentVehicleLocation?.note || "";
+      if (viewingLocation && focusLocation && currentVehicleLocation) showVehicleLocation();
+      else if (viewingLocation) updateLocationMap();
+    }
+
     async function loadVehicleStatus() {
       const fields = [
         [ENTITY.battery, "vBattery"],
         [ENTITY.range, "vRange"],
         [ENTITY.mileage, "vMileage"],
-        [ENTITY.location, "vLocation"],
         [ENTITY.chargeState, "vChargeState"],
         [ENTITY.plugState, "vPlug"],
         [ENTITY.charging, "vCharging"],
@@ -778,22 +816,6 @@
         const target = document.getElementById(fields[index][1]);
         target.textContent = result.status === "fulfilled" ? stateText(result.value) : t("unavailable");
       });
-      const locationResult = results[fields.findIndex(([entityId]) => entityId === ENTITY.location)];
-      const locationButton = document.getElementById("vehicleLocation");
-      if (locationResult?.status === "fulfilled") {
-        const latitude = toNumber(locationResult.value.attributes?.latitude);
-        const longitude = toNumber(locationResult.value.attributes?.longitude);
-        if (Number.isFinite(latitude) && Number.isFinite(longitude)) {
-          currentVehicleLocation = {
-            lat: latitude,
-            lon: longitude,
-            label: stateText(locationResult.value),
-            updated: toTime(locationResult.value),
-          };
-          locationButton.disabled = false;
-        }
-      }
-      if (!currentVehicleLocation) locationButton.disabled = true;
       document.getElementById("vehicleUpdated").textContent = t("updatedAt", {
         time: new Intl.DateTimeFormat(language === "lv" ? "lv-LV" : "en-GB", {
           hour: "2-digit",
@@ -1524,25 +1546,41 @@
         .replaceAll("'", "&#039;");
     }
 
+    function updateLocationMap() {
+      mapTripTitle.textContent = currentVehicleLocation?.title || t("vehicleLocation");
+      if (!currentVehicleLocation) {
+        markerLayer.clearLayers();
+        vehicleMarker = null;
+        mapTripInfo.textContent = t("unavailable");
+        return;
+      }
+      const { lat, lon, label, coordinates, note } = currentVehicleLocation;
+      const point = [lat, lon];
+      if (!vehicleMarker) {
+        vehicleMarker = L.marker(point, { icon: carIcon("Z") }).addTo(markerLayer);
+        map.setView(point, 15);
+      } else if (!vehicleMarker.getLatLng().equals(point)) {
+        vehicleMarker.setLatLng(point);
+        map.panTo(point);
+      }
+      const description = label === coordinates ? coordinates : `${label} · ${coordinates}`;
+      mapTripInfo.textContent = `${description} · ${note}`;
+      vehicleMarker.bindPopup(`<strong>Renault Zoe</strong><br>${escapeHtml(description)}`);
+    }
+
     function showVehicleLocation() {
       if (!currentVehicleLocation) return;
       ensureMap();
+      focusLocation = false;
+      viewingLocation = true;
+      vehicleMarker = null;
       routeRequestId += 1;
       document.querySelectorAll("tr.trip").forEach((row) => row.classList.remove("active"));
       routeLayer.clearLayers();
       markerLayer.clearLayers();
 
-      const point = [currentVehicleLocation.lat, currentVehicleLocation.lon];
-      L.marker(point, { icon: carIcon("Z") })
-        .bindPopup(`<strong>Renault Zoe</strong><br>${escapeHtml(currentVehicleLocation.label)}`)
-        .addTo(markerLayer)
-        .openPopup();
-      map.setView(point, 15);
-      mapTripTitle.textContent = t("vehicleLocation");
-      mapTripInfo.textContent = t("vehicleLocationInfo", {
-        location: currentVehicleLocation.label,
-        time: fmtDate(currentVehicleLocation.updated),
-      });
+      updateLocationMap();
+      vehicleMarker.openPopup();
       document.querySelector(".map-wrap").scrollIntoView({ behavior: "auto", block: "start" });
       window.setTimeout(() => map.invalidateSize(), 300);
     }
@@ -1576,6 +1614,7 @@
     }
 
     async function showAllTrips() {
+      viewingLocation = false;
       ensureMap();
       const requestId = ++routeRequestId;
       document.querySelectorAll("tr.trip").forEach((row) => row.classList.remove("active"));
@@ -1633,6 +1672,7 @@
     }
 
     async function showTrip(index) {
+      viewingLocation = false;
       ensureMap();
       const requestId = ++routeRequestId;
       const trip = trips[index];
@@ -1703,6 +1743,7 @@
         tripsEl.appendChild(row);
       });
 
+      if (viewingLocation) return;
       if (trips.length) {
         if (allDayMode) showAllTrips();
         else {
@@ -1723,6 +1764,7 @@
       await loadDashboardLanguage();
       setStatus(t("loading"));
       reloadEl.disabled = true;
+      loadVehicleLocation();
       loadVehicleStatus().catch((err) => console.warn("Vehicle status unavailable", err));
       try {
         const selected = dateRange.range(new Date(), Date.UTC(2000, 0, 1));
@@ -1793,6 +1835,7 @@
       defaultPreset: "current_month",
       language,
       onChange: () => {
+        viewingLocation = false;
         showAllEl.hidden = true;
         loadTrips();
       },
@@ -1802,6 +1845,12 @@
       button.addEventListener("click", () => showEntityHistory(button.dataset.historyEntity));
     });
     window.addEventListener("resize", () => map?.invalidateSize());
+    window.setInterval(() => {
+      if (!document.hidden) loadVehicleLocation();
+    }, 15000);
+    document.addEventListener("visibilitychange", () => {
+      if (!document.hidden) loadVehicleLocation();
+    });
     window.setInterval(() => {
       if (!document.hidden) loadTrips();
     }, AUTO_REFRESH_MS);
