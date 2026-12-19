@@ -62,7 +62,7 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v20_account_labels"
+PYSCRIPT_REVISION = "provider_attribution_v21_net_reports"
 
 _refresh_in_progress = False
 
@@ -828,6 +828,10 @@ def _inherit_stored_exact_provider_sessions(sessions, stored):
                 "alternate_sources",
             ):
                 inherited[field] = reference.get(field)
+            if reference.get("price_source") == "operator_net_plus_vat":
+                for field in ("total_excl_vat_eur", "vat_percent", "postpaid_discount_percent",
+                              "payment_provider_attribution_confirmed", "receipt_source"):
+                    inherited[field] = reference.get(field)
             inherited["price_preserved_from_previous_update"] = True
             updated.append(inherited)
             continue

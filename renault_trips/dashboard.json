@@ -10,7 +10,7 @@
       "cards": [
         {
           "type": "iframe",
-          "url": "/local/renault_trips/control.html?page=charging&v=1.3.20",
+          "url": "/local/renault_trips/control.html?page=charging&v=1.3.21",
           "aspect_ratio": "72%"
         }
       ]

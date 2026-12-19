@@ -811,6 +811,40 @@ class ChargingAccountsDataTest(unittest.TestCase):
         self.assertEqual(charging_data.apply_session_provider_overrides([receipt], [correction]),
                          [receipt])
 
+    def test_net_report_is_not_a_gross_receipt(self) -> None:
+        interval = dict(start="2026-03-01T10:00:00Z", end="2026-03-01T10:30:00Z")
+        session = dict(interval, grid_energy_kwh=12, total_cost_eur=4.5,
+                       price_source="station_tariff_estimate", postpaid_discount_percent=5,
+                       spot_cost_eur=4.5, energy_recovered_kwh=10.4)
+        report = dict(interval, provider="Example", provider_account_id="two",
+                      provider_account_name="Example 2", price_source="operator_net_plus_vat",
+                      grid_energy_kwh=11.251, total_excl_vat_eur=3.50, vat_percent=21,
+                      postpaid_discount_percent=0)
+        apply = charging_data.apply_session_provider_overrides
+        row, = apply([session], [report])
+        self.assertEqual(row["grid_energy_kwh"], 11.251)
+        self.assertEqual(row["energy_recovered_kwh"], 10.4)
+        self.assertTrue(row["provider_reported_energy"])
+        self.assertFalse(row["provider_reported_cost"])
+        self.assertIsNone(row["provider_total_cost_eur"])
+        self.assertIsNone(row["spot_cost_eur"])
+        self.assertEqual(row["postpaid_discount_percent"], 0)
+        self.assertEqual(row["total_cost_eur"], 4.24)
+        self.assertAlmostEqual(row["total_rate_c_per_kwh"], 424 / 11.251)
+        self.assertEqual(apply([row], [report]), [row])
+        for invalid in (dict(vat_percent=None), dict(total_excl_vat_eur=-1),
+                        dict(grid_energy_kwh=0), dict(total_cost_eur=1)):
+            self.assertEqual(apply([session], [dict(report, **invalid)]), [session])
+        receipt = dict(interval, provider="Example", provider_account_id="two",
+                       price_source="provider_receipt", total_cost_eur=4.23)
+        self.assertEqual(apply([row], [dict(receipt, provider_account_id="one")]), [row])
+        billed, = apply([row], [receipt])
+        self.assertEqual(billed["grid_energy_kwh"], 11.251)
+        self.assertTrue(billed["provider_reported_energy"])
+        self.assertTrue(billed["provider_reported_cost"])
+        self.assertEqual(billed["total_cost_eur"], 4.23)
+        self.assertEqual(apply([billed], [report]), [billed])
+
     def test_user_confirmed_ignitis_replaces_home_nordpool_attribution(self) -> None:
         sessions = [
             {

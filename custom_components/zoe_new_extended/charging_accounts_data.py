@@ -4,6 +4,7 @@ from __future__ import annotations
 
 from collections.abc import Iterable, Mapping
 from datetime import UTC, datetime, timedelta
+from decimal import Decimal, InvalidOperation, ROUND_HALF_UP
 import json
 import math
 import re
@@ -479,7 +480,11 @@ def apply_session_provider_overrides(
     result: list[dict[str, Any]] = []
     for raw_session in sessions:
         session = dict(raw_session)
-        if _session_has_exact_provider_data(session):
+        net_report = (
+            session.get("price_source") == "operator_net_plus_vat"
+            and not session.get("provider_reported_cost")
+        )
+        if _session_has_exact_provider_data(session) and not net_report:
             result.append(session)
             continue
 
@@ -517,8 +522,47 @@ def apply_session_provider_overrides(
         exact_cost = _as_float(
             override.get("total_cost_eur", override.get("cost_eur"))
         )
-        has_exact_energy = exact_energy is not None and exact_energy >= 0
-        has_exact_cost = exact_cost is not None and exact_cost >= 0
+        has_exact_energy = exact_energy is not None and 0 <= exact_energy < math.inf
+        has_exact_cost = exact_cost is not None and 0 <= exact_cost < math.inf
+        if net_report:
+            # Only a final amount for this account can upgrade a cached report.
+            if (
+                not has_exact_cost
+                or not session.get("provider_account_id")
+                or override.get("provider_account_id") != session["provider_account_id"]
+                or provider != session.get("payment_provider")
+            ):
+                result.append(dict(raw_session))
+                continue
+            if not has_exact_energy and session.get("provider_reported_energy"):
+                exact_energy = session["grid_energy_kwh"]
+                has_exact_energy = True
+        if override.get("price_source") == "operator_net_plus_vat":
+            # A portal export can give metered kWh and a rounded net subtotal
+            # before there is an invoice. Never treat calculated VAT as a payment.
+            net = _as_float(override.get("total_excl_vat_eur"))
+            vat = _as_float(override.get("vat_percent"))
+            if (
+                not has_exact_energy or exact_energy == 0 or exact_cost is not None
+                or net is None or not 0 <= net < math.inf
+                or vat is None or not 0 <= vat <= 100
+            ):
+                result.append(dict(raw_session))
+                continue
+            try:
+                gross = (Decimal(str(net)) * (1 + Decimal(str(vat)) / 100)).quantize(
+                    Decimal("0.01"), rounding=ROUND_HALF_UP
+                )
+            except InvalidOperation:
+                result.append(dict(raw_session))
+                continue
+            session.update(
+                total_excl_vat_eur=net, vat_percent=vat, total_cost_eur=float(gross),
+                total_rate_c_per_kwh=float(gross) * 100 / exact_energy,
+                provider_total_cost_eur=None, spot_cost_eur=None, spot_rate_c_per_kwh=None,
+                delivery_cost_eur=None, price_entity=None, price_coverage_percent=100.0,
+                postpaid_discount_percent=override.get("postpaid_discount_percent"),
+            )
         has_exact_data = has_exact_energy or has_exact_cost
         attribution_source = override.get("attribution_source", "user_confirmed")
         session.update(

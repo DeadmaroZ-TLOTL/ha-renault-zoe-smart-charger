@@ -180,6 +180,7 @@ const I18N = {
     ignitisOnApp: "Ignitis ON",
     ikrautasApp: "IKRAUTAS",
     operatorExact: "operatora dati",
+    operatorNetVat: "operatora summa bez PVN; PVN aprēķināts",
     operatorConfirmedPriceCalculated: "operators apstiprināts; cena aprēķināta",
     calculatedFallback: "aprēķināts, operatora dati nav pieejami",
     calculatedTariff: "aprēķināts pēc tarifa",
@@ -374,6 +375,7 @@ const I18N = {
     ignitisOnApp: "Ignitis ON",
     ikrautasApp: "IKRAUTAS",
     operatorExact: "operator data",
+    operatorNetVat: "operator subtotal; VAT calculated",
     operatorConfirmedPriceCalculated: "operator confirmed; price calculated",
     calculatedFallback: "calculated; operator data unavailable",
     calculatedTariff: "calculated from tariff",
@@ -2431,6 +2433,9 @@ function sessionPriceSourceLabel(session) {
   if (session.price_source === "public_tariff_unknown") return t("publicCharging");
   if (session.price_source === "away_tariff_unknown") return t("awayCharging");
   if (session.price_source === "location_unverified") return t("locationUnverified");
+  if (session.price_source === "operator_net_plus_vat" && session.provider_account_name) {
+    return session.provider_account_name;
+  }
   if (session.payment_provider_confirmed && (session.payment_provider || session.provider)) {
     return session.payment_provider || session.provider;
   }
@@ -2503,6 +2508,8 @@ function renderSessions() {
       ? t("tariffUnavailable")
       : exactRate
       ? t("operatorExact")
+      : session.price_source === "operator_net_plus_vat"
+        ? t("operatorNetVat")
       : session.price_source === "nord_pool_estimate"
         ? t("assumedTariff")
       : ["home_nord_pool", "legacy_nord_pool", "home_nord_pool_archive", "home_fixed_tariff"].includes(session.price_source)
@@ -2522,6 +2529,7 @@ function renderSessions() {
       allCostExact = allCostExact && exactRate;
     }
     const gridMark = exactEnergy ? "" : "~";
+    const gridDecimals = exactEnergy && Number.isFinite(grid) && grid !== Number(grid.toFixed(2)) ? 3 : 2;
     const priceMark = exactRate ? "" : "~";
     return `
       <tr>
@@ -2530,7 +2538,7 @@ function renderSessions() {
         <td>${escapeHtml(Math.round(toNumber(session.duration_min) || 0))} min</td>
         <td>${escapeHtml(formatSessionSoc(session))}</td>
         <td>~${battery.toFixed(2)} kWh</td>
-        <td>${Number.isFinite(grid) ? `${gridMark}${grid.toFixed(2)} kWh` : "-"}</td>
+        <td>${Number.isFinite(grid) ? `${gridMark}${grid.toFixed(gridDecimals)} kWh` : "-"}</td>
         <td>${Number.isFinite(toNumber(session.total_rate_c_per_kwh)) ? `${priceMark}${toNumber(session.total_rate_c_per_kwh).toFixed(2)} c/kWh` : "-"}<span class="cell-note">${escapeHtml(priceSource)} · ${escapeHtml(sourceNote)}</span></td>
         <td><strong>${Number.isFinite(cost) ? `${priceMark}${cost.toFixed(2)} EUR` : "-"}</strong></td>
         <td>${escapeHtml(session.status || "-")}</td>

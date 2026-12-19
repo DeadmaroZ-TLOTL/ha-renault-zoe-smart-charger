@@ -133,6 +133,18 @@ class ChargeSessionSourcePolicyTest(unittest.TestCase):
         self.assertIsNone(result["price_source"])
         self.assertNotIn("provider", result)
 
+    def test_net_report_preserves_meter_and_vat_but_not_a_gross_payment(self) -> None:
+        session = dict(start="2026-03-01T10:00:00Z", end="2026-03-01T10:30:00Z",
+                       grid_energy_kwh=12, total_cost_eur=4.5, postpaid_discount_percent=5)
+        report = dict(session, price_source="operator_net_plus_vat", grid_energy_kwh=11.251,
+                      total_excl_vat_eur=3.50, vat_percent=21, total_cost_eur=4.24,
+                      provider_reported_energy=True, provider_reported_cost=False,
+                      postpaid_discount_percent=0, provider_account_name="Example 2")
+        stored = {(session["start"], session["end"]): report}
+        row, = self.functions["_inherit_stored_exact_provider_sessions"]([session], stored)
+        for field in report:
+            self.assertEqual(row[field], report[field], field)
+
     def test_exact_operator_transaction_survives_temporary_account_outage(self) -> None:
         session = {
             "start": "2026-08-21T08:36:00+00:00",
