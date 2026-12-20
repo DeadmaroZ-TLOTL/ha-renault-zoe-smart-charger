@@ -145,6 +145,15 @@ class ChargeSessionSourcePolicyTest(unittest.TestCase):
         for field in report:
             self.assertEqual(row[field], report[field], field)
 
+    def test_stale_payment_cannot_displace_new_home_evidence(self) -> None:
+        session = dict(start="2026-03-01T10:00:00Z", end="2026-03-01T10:30:00Z",
+                       home_location_verified=True, price_source="home_nord_pool")
+        stored = {(session["start"], session["end"]): dict(
+            session, price_source="mobilly", provider_reported_cost=True, total_cost_eur=3.00
+        )}
+        result = self.functions["_inherit_stored_exact_provider_sessions"]([session], stored)
+        self.assertEqual(result, [session])
+
     def test_exact_operator_transaction_survives_temporary_account_outage(self) -> None:
         session = {
             "start": "2026-08-21T08:36:00+00:00",

@@ -17,10 +17,6 @@ from custom_components.zoe_new_extended.charging_accounts_data import (
     combine_charge_fragments,
     load_session_provider_overrides,
 )
-from custom_components.zoe_new_extended.charging_location_data import (
-    check_transaction_locations,
-    apply_location_verified_transactions,
-)
 from custom_components.zoe_new_extended.charging_session_evidence import (
     location_evidence,
     guard_home_prices,
@@ -62,7 +58,7 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v21_net_reports"
+PYSCRIPT_REVISION = "provider_attribution_v22_shared_account_overlap"
 
 _refresh_in_progress = False
 
@@ -71,22 +67,26 @@ _refresh_in_progress = False
 def _refresh_location_evidence():
     from importlib import reload
     import custom_components.zoe_new_extended.charging_accounts_data as accounts
+    import custom_components.zoe_new_extended.charging_location_data as locations
     import custom_components.zoe_new_extended.charging_session_evidence as evidence
     import custom_components.zoe_new_extended.mobilly_data as mobilly_data
     import custom_components.zoe_new_extended.cost_history_data as cost_data
     import custom_components.zoe_new_extended.cost_history as cost_history
     reload(accounts)
+    reload(locations)
     reload(evidence)
     reload(mobilly_data)
     reload(cost_data)
     reload(cost_history)
     return (evidence.location_evidence, evidence.guard_home_prices,
             evidence.load_historical_tariff_cutoff, evidence.apply_session_tariff_overrides,
-            accounts.apply_session_provider_overrides)
+            accounts.apply_session_provider_overrides,
+            locations.check_transaction_locations, locations.apply_location_verified_transactions)
 
 
 (location_evidence, guard_home_prices, load_historical_tariff_cutoff,
- apply_session_tariff_overrides, apply_session_provider_overrides) = _refresh_location_evidence()
+ apply_session_tariff_overrides, apply_session_provider_overrides,
+ check_transaction_locations, apply_location_verified_transactions) = _refresh_location_evidence()
 
 
 @pyscript_compile
@@ -785,6 +785,8 @@ def _inherit_stored_exact_provider_sessions(sessions, stored):
         if (
             _is_exact_provider_session(session)
             or reference is None
+            or (session.get("home_location_verified") is True
+                and reference.get("vehicle_location_match") is not True)
         ):
             updated.append(dict(session))
             continue
@@ -1194,6 +1196,9 @@ async def zoe_charge_sessions_update():
                            for t in provider_transactions if t.get('vehicle_location_match') is False}
         stored_provider_sessions = {k:v for k,v in stored_provider_sessions.items()
                                    if (str(v.get('provider_account_id') or ''), str(v.get('provider_transaction_id') or '')) not in mismatched_keys}
+        # Classify the original car interval before a receipt can replace its
+        # timestamps. Recheck the final bounds below after merging fragments.
+        meaningful_sessions = location_evidence(meaningful_sessions, location_context['points'], location_context['zones'])
         meaningful_sessions = _inherit_stored_exact_provider_sessions(
             meaningful_sessions,
             stored_provider_sessions,

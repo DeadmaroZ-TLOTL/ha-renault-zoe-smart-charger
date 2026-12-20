@@ -690,21 +690,19 @@ def _expand_multi_transaction_sessions(
     for raw_session in sessions:
         session = dict(raw_session)
         fragments = session.get("renault_session_fragments")
-        matching_transactions = sum(
-            1 for transaction in transactions if _interval_matches(session, transaction)
-        )
-        if (
-            matching_transactions <= 1
-            or not isinstance(fragments, list)
-            or len(fragments) <= 1
-        ):
+        if not isinstance(fragments, list) or len(fragments) <= 1:
             result.append(session)
             continue
 
         normalized_fragments = [
             dict(fragment) for fragment in fragments if isinstance(fragment, Mapping)
         ]
-        if len(normalized_fragments) <= 1:
+        # A short payment may cover one fragment, not the combined interval.
+        matching_transactions = sum(
+            1 for transaction in transactions
+            if any(_interval_matches(part, transaction) for part in normalized_fragments)
+        )
+        if len(normalized_fragments) <= 1 or matching_transactions <= 1:
             result.append(session)
             continue
 
@@ -1385,17 +1383,23 @@ def _same_charge(primary: Mapping[str, Any], alternate: Mapping[str, Any]) -> bo
 def _interval_matches(
     session: Mapping[str, Any], transaction: Mapping[str, Any]
 ) -> bool:
+    """Require evidence for this Renault fragment, not just a nearby payment."""
+    if session.get("home_location_verified") is True and transaction.get("vehicle_location_match") is not True:
+        return False
     session_start = _parse_datetime(session.get("start"))
     session_end = _parse_datetime(session.get("end"))
     transaction_start = _parse_datetime(transaction.get("start"))
     transaction_end = _parse_datetime(transaction.get("end"))
     if None in {session_start, session_end, transaction_start, transaction_end}:
         return False
-    margin = timedelta(seconds=_ELEKTRUM_MATCH_SECONDS)
-    return (
-        session_start <= transaction_end + margin
-        and session_end >= transaction_start - margin
-    )
+    if session_end <= session_start or transaction_end < transaction_start:
+        return False
+    if transaction.get("end_inferred"):
+        # Some receipts report only a start, rounded to the minute.
+        return abs(session_start - transaction_start) <= timedelta(minutes=2)
+    overlap = min(session_end, transaction_end) - max(session_start, transaction_start)
+    # One provider payment can span several shorter Renault fragments.
+    return overlap * 2 > session_end - session_start
 
 
 def _session_weight(session: Mapping[str, Any]) -> float:

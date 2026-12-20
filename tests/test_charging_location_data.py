@@ -75,6 +75,28 @@ class LocationTests(unittest.TestCase):
         rows=module.apply_location_verified_transactions([session],self.check([]))
         self.assertEqual(rows[0]['total_cost_eur'],4.19)
 
+    def test_short_shared_account_overlap_does_not_replace_car_interval(self):
+        session = dict(start="2026-03-01T10:10:00Z", end="2026-03-01T14:00:00Z",
+                       start_soc=0, end_soc=80, energy_recovered_kwh=36.0,
+                       grid_energy_kwh=40.0, price_source="home_nord_pool")
+        other = dict(self.tx, source_account_type="mobilly", price_source="mobilly",
+                     start="2026-03-01T13:54:00Z", end="2026-03-01T14:20:00Z",
+                     energy_kwh=8.0, total_cost_eur=3.00, vehicle_location_match=None)
+        for home in (True, None):
+            row = dict(session, home_location_verified=home)
+            self.assertEqual(module.apply_location_verified_transactions([row], [other]), [row])
+
+    def test_home_session_rejects_simultaneous_payment_without_station_fix(self):
+        session = dict(start=self.tx["start"], end=self.tx["end"],
+                       home_location_verified=True, price_source="home_nord_pool")
+        self.assertEqual(module.apply_location_verified_transactions([session], self.check([])), [session])
+
+    def test_adjacent_receipt_and_late_point_receipt_do_not_match(self):
+        session = dict(start=self.tx["start"], end=self.tx["end"])
+        for receipt in (dict(self.tx, start=self.tx["end"], end="2026-09-18T14:25:00Z"),
+                        dict(self.tx, start=self.tx["end"], end_inferred=True)):
+            self.assertEqual(module.apply_location_verified_transactions([session], [receipt]), [session])
+
 
 if __name__=='__main__':
     unittest.main()
