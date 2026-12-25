@@ -58,7 +58,7 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v22_shared_account_overlap"
+PYSCRIPT_REVISION = "provider_attribution_v23_price_gaps"
 
 _refresh_in_progress = False
 
@@ -436,7 +436,25 @@ async def _get_price_history(
             if include_attributes:
                 price["attributes"] = _history_state_attributes(item)
             prices.append(price)
-    return sorted(prices, key=lambda item: item["time"])
+    return _bound_recorder_prices(prices, end)
+
+
+@pyscript_compile
+def _bound_recorder_prices(prices, end):
+    """Do not extend a stale Nord Pool reading across a recorder outage."""
+    ordered = sorted(prices, key=lambda item: item["time"])
+    for index, price in enumerate(ordered):
+        stamp = price["time"]
+        following = ordered[index + 1]["time"] if index + 1 < len(ordered) else end
+        # Allow polling jitter and repeated prices. After two missing slots
+        # trust only the actual delivery quarter; let the LV archive fill in.
+        if following - stamp > timedelta(minutes=30) and price.get(
+            "attributes", {}
+        ).get("price_source") != "elektrum_drive":
+            price["valid_until"] = stamp.replace(
+                minute=stamp.minute // 15 * 15, second=0, microsecond=0
+            ) + timedelta(minutes=15)
+    return ordered
 
 
 @pyscript_compile
@@ -512,7 +530,7 @@ def _archive_query_dates(
             and effective_covered >= duration_seconds * 0.8
         ) or (
             legacy_rate is not None
-            and legacy_covered >= duration_seconds * 0.8
+            and legacy_covered >= duration_seconds * 0.95
         ):
             continue
 
