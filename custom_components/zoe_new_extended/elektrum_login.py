@@ -47,9 +47,33 @@ def normalize_elektrum_phone(value: object, country_code: object = "371") -> str
     prefix = "".join(
         character for character in str(country_code or "") if character.isdigit()
     )
-    if prefix and digits.startswith(prefix) and len(digits) > len(prefix):
+    if prefix and digits.startswith(prefix) and len(digits) == len(prefix) + 8:
         digits = digits[len(prefix) :]
     return digits
+
+
+def elektrum_profile_matches_phone(
+    payload: Mapping[str, Any],
+    expected_phone: object,
+    country_code: object,
+    *,
+    link_phone: object = "",
+) -> bool:
+    """Check the provider's profile before accepting a session for this account."""
+    data = payload.get("data")
+    if isinstance(data, Mapping) and isinstance(data.get("user"), Mapping):
+        data = data["user"]
+    if not isinstance(data, Mapping):
+        return False
+    code = str(country_code or "371").lstrip("+")
+    actual = normalize_elektrum_phone(data.get("phone"), code)
+    if str(data.get("countryCode") or code).lstrip("+") != code:
+        return False
+    return len(actual) >= 8 and all(
+        actual == normalize_elektrum_phone(expected, code)
+        for expected in (expected_phone, link_phone)
+        if expected
+    )
 
 
 def elektrum_mobile_headers(language: str = "lv") -> dict[str, str]:

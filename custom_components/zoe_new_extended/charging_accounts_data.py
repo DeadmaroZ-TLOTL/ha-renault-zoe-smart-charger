@@ -101,11 +101,25 @@ def parse_nordpool_day_ahead_prices(
 def charging_account_identity(account: Mapping[str, Any]) -> tuple[str, ...]:
     """Return a stable identity for one configured charging account."""
     account_type = str(account.get("type") or "").strip().casefold()
+    if account_type == ELEKTRUM_SOURCE:
+        # A family agreement can have several independent mobile logins.
+        phone = re.sub(r"\D", "", str(account.get("phone") or ""))
+        if phone:
+            country = str(account.get("country_code") or "371").lstrip("+")
+            if country == "371" and len(phone) == 11:
+                phone = phone.removeprefix(country)
+            return (
+                account_type,
+                "phone",
+                country,
+                phone,
+                str(account.get("agreement_id") or "").strip(),
+            )
     identity_fields = {
         "ignitis_on": ("email",),
         "ikrautas": ("email",),
         "mobilly": ("mobile_phone", "username"),
-        "elektrum_drive": ("agreement_id", "phone"),
+        "elektrum_drive": ("agreement_id",),
     }.get(
         account_type,
         ("email", "mobile_phone", "phone", "username"),

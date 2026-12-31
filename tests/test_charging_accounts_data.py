@@ -85,6 +85,22 @@ class ChargingAccountsDataTest(unittest.TestCase):
 
         self.assertEqual(["one", "two"], [item["id"] for item in records])
 
+    def test_elektrum_shared_agreement_keeps_both_logins(self) -> None:
+        shared = {"type": "elektrum_drive", "agreement_id": "family"}
+        first = dict(shared, id="a", phone="20000001", access_token="first")
+        second = dict(shared, id="b", phone="20000002", access_token="second")
+        renewed = dict(second, id="c", phone="+371 20000002", access_token="new")
+        result = charging_data.deduplicate_account_records([first, second, renewed])
+        self.assertEqual(len(result), 2)
+        self.assertEqual(result[0], first)
+        self.assertEqual(result[1]["id"], "b")
+        self.assertEqual(result[1]["access_token"], "new")
+
+    def test_elektrum_same_phone_different_agreements_remain_separate(self) -> None:
+        account = {"type": "elektrum_drive", "phone": "20000001"}
+        rows = [dict(account, id=i, agreement_id=i) for i in ("a", "b")]
+        self.assertEqual(charging_data.deduplicate_account_records(rows), rows)
+
     def test_parses_nordpool_archive_with_vat(self) -> None:
         prices = charging_data.parse_nordpool_day_ahead_prices(
             {

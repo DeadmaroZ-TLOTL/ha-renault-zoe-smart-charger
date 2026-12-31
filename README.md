@@ -147,7 +147,12 @@ fallback consumption. **Charging accounts** adds, edits, disables, or removes
 multiple Mobilly, Elektrum Drive, Ignitis ON, and IKRAUTAS accounts. After
 authenticating an Elektrum app account, use **Import linked Elektrum app
 profile** with the complete `elektrumdrive://app/open` hand-off link from the
-signed-in Elektrum app. The integration verifies that the profile has a
+signed-in Elektrum app, if available. A browser CAPTCHA confirmation alone
+does not send an SMS or sign in to Home Assistant. The SMS form also offers
+the app profile import option. Only enter the link in Home Assistant, not in
+chat or a support issue. The integration checks the provider's phone number
+against the selected account. Different phones on one agreement keep separate
+sessions. The integration verifies that the profile has a
 postpaid agreement and that its transaction endpoint is available before it
 replaces the saved session. This is preferred over SMS login because a fresh
 Drive-only SMS profile can be valid while still having no Elektrum agreement.

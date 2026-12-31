@@ -30,6 +30,19 @@ class ElektrumLoginTest(unittest.TestCase):
             "00000000",
         )
 
+    def test_login_matches_full_phone_and_country_from_provider(self) -> None:
+        matches = elektrum_login.elektrum_profile_matches_phone
+        profile = {"phone": "20000002", "countryCode": 371}
+        payload = {"data": {"user": profile}}
+        self.assertTrue(matches(payload, "+371 20000002", "371"))
+        self.assertTrue(matches({"data": profile}, "20000002", "+371"))
+        self.assertFalse(matches(payload, "21110002", "371"))
+        self.assertFalse(matches(payload, "20000002", "370"))
+        self.assertFalse(matches(payload, "20000002", "371", link_phone="20000001"))
+        self.assertFalse(matches({"data": {"type": 3}}, "20000002", "371"))
+        self.assertFalse(matches({}, "20000002", "371"))
+        self.assertEqual(elektrum_login.normalize_elektrum_phone("37100000"), "37100000")
+
     def test_builds_official_sms_form(self) -> None:
         form = elektrum_login.elektrum_sms_form(
             "+371 00 000 000",

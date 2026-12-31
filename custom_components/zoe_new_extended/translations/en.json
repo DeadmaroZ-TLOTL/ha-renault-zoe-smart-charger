@@ -120,11 +120,12 @@
       },
       "elektrum_mobile_login": {
         "title": "Log in to Elektrum Drive",
-        "description": "Complete the verification at {captcha_url}, then use its one-time solution to send an SMS code for {account_name}. The CAPTCHA solution and SMS code are never stored.",
+        "description": "Account: {account_name}. Verification at {captcha_url} does not return to Home Assistant automatically. If a one-time solution is displayed, enter it to request an SMS. If you only see a confirmation and have an Elektrum app link for this account, select import below. Verification alone does not send an SMS.",
         "data": {
           "phone": "Phone number",
           "country_code": "Country calling code",
-          "captcha_solution": "FriendlyCaptcha solution"
+          "captcha_solution": "FriendlyCaptcha solution",
+          "use_app_link": "Import a linked Elektrum app profile instead of requesting an SMS"
         }
       },
       "elektrum_mobile_verify": {
@@ -291,7 +292,8 @@
       "elektrum_app_link_unlinked": "This app link belongs to an Elektrum Drive profile without a postpaid agreement. The saved session was not changed.",
       "elektrum_authorization_failed": "Smart-ID succeeded, but Elektrum could not attach the agreement to this Drive app profile. If the agreement already appears in the official app, import that app profile's access token and device ID instead.",
       "elektrum_connection_failed": "Could not connect to the Elektrum Drive service.",
-      "elektrum_captcha_required": "Complete the Elektrum FriendlyCaptcha and provide its valid one-time solution.",
+      "elektrum_captcha_required": "No SMS sent. Enter a one-time solution or select app profile import.",
+      "elektrum_wrong_account": "The phone number could not be verified for the selected account. Check the profile and country code. No accounts were changed.",
       "elektrum_linked_session_required": "The new app session belongs to an unlinked Elektrum profile. The existing linked Drive session was kept.",
       "elektrum_no_agreements": "Elektrum did not return any postpaid agreements for this person.",
       "elektrum_history_validation_failed": "The linked Elektrum profile opened, but its transaction history endpoint did not. The saved session was not changed.",

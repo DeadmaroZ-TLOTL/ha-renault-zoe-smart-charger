@@ -209,6 +209,7 @@ from .elektrum_auth import (
 from .elektrum_login import (
     elektrum_login_token,
     elektrum_mobile_headers,
+    elektrum_profile_matches_phone,
     elektrum_sms_form,
     elektrum_verify_form,
     normalize_elektrum_phone,
@@ -257,6 +258,7 @@ ELEKTRUM_SMART_ID_CODE = "verification_code"
 ELEKTRUM_SMART_ID_POLL_ATTEMPTS = 6
 ELEKTRUM_SMART_ID_POLL_INTERVAL = 2
 ELEKTRUM_CAPTCHA_SOLUTION = "captcha_solution"
+ELEKTRUM_USE_APP_LINK = "use_app_link"
 ELEKTRUM_SMS_CODE = "sms_code"
 ELEKTRUM_APP_LINK = "app_link"
 RENAULT_ENTRY_SELECTION = "renault_entry_selection"
@@ -1510,6 +1512,9 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
             account.get(CONF_ELEKTRUM_PHONE), country_code
         )
         if user_input is not None:
+            if user_input.get(ELEKTRUM_USE_APP_LINK):
+                return await self.async_step_elektrum_app_link()
+            saved_code = country_code
             country_code = "".join(
                 character
                 for character in str(
@@ -1528,6 +1533,10 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
             )
             if len(phone) < 8 or not country_code:
                 errors["base"] = "elektrum_phone_invalid"
+            elif default_phone and (
+                default_phone != phone or saved_code != country_code
+            ):
+                errors["base"] = "elektrum_wrong_account"
             elif len(captcha_solution) < 20 or captcha_solution.startswith("."):
                 errors["base"] = "elektrum_captcha_required"
             else:
@@ -1554,7 +1563,11 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
                 except (ClientError, TimeoutError):
                     errors["base"] = "elektrum_connection_failed"
                 else:
-                    if status >= 400:
+                    if (
+                        not 200 <= status < 300
+                        or payload.get("success") is False
+                        or payload.get("error")
+                    ):
                         _LOGGER.warning(
                             "Elektrum Drive SMS login failed with HTTP %s "
                             "(API error %s)",
@@ -1580,9 +1593,12 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
                         CONF_ELEKTRUM_COUNTRY_CODE,
                         default=country_code,
                     ): TextSelector(TextSelectorConfig()),
-                    vol.Required(ELEKTRUM_CAPTCHA_SOLUTION): TextSelector(
+                    vol.Optional(ELEKTRUM_CAPTCHA_SOLUTION): TextSelector(
                         TextSelectorConfig(type=TextSelectorType.PASSWORD)
                     ),
+                    vol.Optional(
+                        ELEKTRUM_USE_APP_LINK, default=False
+                    ): BooleanSelector(),
                 }
             ),
             errors=errors,
@@ -1657,6 +1673,10 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
                         errors["base"] = "elektrum_sms_verify_failed"
                     elif profile_status >= 400:
                         errors["base"] = "elektrum_connection_failed"
+                    elif not elektrum_profile_matches_phone(
+                        profile_payload, phone, country_code
+                    ):
+                        errors["base"] = "elektrum_wrong_account"
                     else:
                         current_payload = None
                         previous_token = str(
@@ -1747,6 +1767,10 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
                 errors["base"] = "elektrum_app_link_invalid"
             else:
                 access_token = app_session["access_token"]
+                country_code = str(
+                    account.get(CONF_ELEKTRUM_COUNTRY_CODE)
+                    or DEFAULT_ELEKTRUM_COUNTRY_CODE
+                ).lstrip("+")
                 try:
                     profile_payload, profile_status = (
                         await self._async_elektrum_api_raw(
@@ -1755,7 +1779,18 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
                     )
                     history_payload = {}
                     history_status = 599
-                    if profile_status < 400:
+                    matches = elektrum_profile_matches_phone(
+                        profile_payload,
+                        account.get(CONF_ELEKTRUM_PHONE),
+                        country_code,
+                        link_phone=app_session["phone"],
+                    )
+                    profile_state = elektrum_profile_state(profile_payload)
+                    if (
+                        200 <= profile_status < 300
+                        and matches
+                        and profile_state["agreement_linked"]
+                    ):
                         month = datetime.now(UTC).strftime("%Y-%m")
                         history_payload, history_status = (
                             await self._async_elektrum_api_raw(
@@ -1773,16 +1808,22 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
                 except (ClientError, TimeoutError):
                     errors["base"] = "elektrum_connection_failed"
                 else:
-                    profile_state = elektrum_profile_state(profile_payload)
                     if profile_status == 401:
                         errors["base"] = "elektrum_session_expired"
-                    elif profile_status >= 400:
+                    elif not 200 <= profile_status < 300:
                         errors["base"] = "elektrum_connection_failed"
+                    elif not matches:
+                        errors["base"] = "elektrum_wrong_account"
                     elif not profile_state["agreement_linked"]:
                         errors["base"] = "elektrum_app_link_unlinked"
                     elif history_status == 401:
                         errors["base"] = "elektrum_session_expired"
-                    elif history_status >= 400:
+                    elif (
+                        not 200 <= history_status < 300
+                        or "_response" in history_payload
+                        or history_payload.get("success") is False
+                        or history_payload.get("error")
+                    ):
                         _LOGGER.warning(
                             "Elektrum linked-session history validation failed "
                             "with HTTP %s (API error %s)",
@@ -1797,10 +1838,6 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
                             "device_uuid"
                         ]
                         if app_session["phone"]:
-                            country_code = str(
-                                updated.get(CONF_ELEKTRUM_COUNTRY_CODE)
-                                or DEFAULT_ELEKTRUM_COUNTRY_CODE
-                            ).lstrip("+")
                             updated[CONF_ELEKTRUM_PHONE] = (
                                 normalize_elektrum_phone(
                                     app_session["phone"], country_code
@@ -2020,6 +2057,8 @@ class ZoeNewExtendedOptionsFlow(config_entries.OptionsFlow):
         ):
             return await self.async_step_charging_accounts()
 
+        if not account.get(CONF_ELEKTRUM_ACCESS_TOKEN):
+            return await self.async_step_elektrum_mobile_login()
         pending_error = getattr(self, "_elektrum_link_error", None)
         self._elektrum_link_error = None
         errors = {"base": pending_error} if pending_error else {}

@@ -120,11 +120,12 @@
       },
       "elektrum_mobile_login": {
         "title": "Pieslēgties Elektrum Drive",
-        "description": "Izpildi pārbaudi adresē {captcha_url}, tad izmanto tās vienreizējo risinājumu, lai nosūtītu SMS kodu kontam {account_name}. CAPTCHA risinājums un SMS kods netiek saglabāti.",
+        "description": "Konts: {account_name}. Pārbaude {captcha_url} nenodod rezultātu Home Assistant automātiski. Ja redzi vienreizēju risinājumu, ievadi to, lai pieprasītu SMS. Ja redzi tikai apstiprinājumu un tev ir šī konta Elektrum lietotnes profila saite, izvēlies importu zemāk. Pati pārbaude SMS nenosūta.",
         "data": {
           "phone": "Tālruņa numurs",
           "country_code": "Valsts tālruņa kods",
-          "captcha_solution": "FriendlyCaptcha risinājums"
+          "captcha_solution": "FriendlyCaptcha risinājums",
+          "use_app_link": "SMS vietā importēt piesaistīto Elektrum lietotnes profilu"
         }
       },
       "elektrum_mobile_verify": {
@@ -291,7 +292,8 @@
       "elektrum_app_link_unlinked": "Šī lietotnes saite pieder Elektrum Drive profilam bez pēcapmaksas līguma. Saglabātā sesija netika mainīta.",
       "elektrum_authorization_failed": "Smart-ID pārbaude izdevās, bet Elektrum nevarēja piesaistīt līgumu šim Drive lietotnes profilam. Ja līgums jau redzams oficiālajā lietotnē, importē tās profila piekļuves tokenu un ierīces ID.",
       "elektrum_connection_failed": "Neizdevās savienoties ar Elektrum Drive servisu.",
-      "elektrum_captcha_required": "Izpildi Elektrum FriendlyCaptcha un ievadi tās derīgo vienreizējo risinājumu.",
+      "elektrum_captcha_required": "SMS nav nosūtīta. Ievadi vienreizējo risinājumu vai izvēlies lietotnes profila importu.",
+      "elektrum_wrong_account": "Neizdevās apstiprināt izvēlētā konta tālruņa numuru. Pārbaudi profilu un valsts kodu. Konti nav mainīti.",
       "elektrum_linked_session_required": "Jaunā lietotnes sesija pieder Elektrum profilam bez piesaistīta līguma. Esošā piesaistītā Drive sesija tika saglabāta.",
       "elektrum_no_agreements": "Elektrum šai personai neatgrieza nevienu pēcapmaksas līgumu.",
       "elektrum_history_validation_failed": "Piesaistītais Elektrum profils atvērās, bet tā darījumu vēstures API neatbildēja. Saglabātā sesija netika mainīta.",
