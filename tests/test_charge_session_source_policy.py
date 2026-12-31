@@ -17,6 +17,7 @@ SCRIPT_PATH = (
 FUNCTIONS = {
     "_add_session_cost",
     "_apply_gps_station_hints",
+    "_finalise_operator_evidence",
     "_is_exact_provider_session",
     "_inherit_stored_exact_provider_sessions",
 }
@@ -55,6 +56,47 @@ class ChargeSessionSourcePolicyTest(unittest.TestCase):
 
     def setUp(self) -> None:
         self.functions = _load_functions()
+
+    def test_history_publishes_all_sessions_and_the_actual_query_window(self):
+        tree = ast.parse(SCRIPT_PATH.read_text(encoding="utf-8"))
+        update = next(node for node in tree.body if isinstance(node, ast.AsyncFunctionDef)
+                      and node.name == "zoe_charge_sessions_update")
+        # Run the publication statements without loading HA or contacting Renault.
+        statements = sorted(
+            (node for node in ast.walk(update) if isinstance(node, ast.Assign)
+             and isinstance(node.targets[0], ast.Name)
+             and node.targets[0].id in {"history_start", "discarded_zero_count", "history_common"}),
+            key=lambda node: node.lineno,
+        )
+        publish = next(node for node in ast.walk(update) if isinstance(node, ast.Call)
+                       and isinstance(node.func, ast.Name) and node.func.id == "_set_sensor"
+                       and node.args[0].value == "sensor.zoe_charge_sessions_history_raw")
+        now = datetime(2026, 12, 31, 12, tzinfo=timezone.utc)
+        rows = [{"sequence": i} for i in range(208)]
+        ns = dict(now=now, timedelta=timedelta, LEARNING_HISTORY_DAYS=180,
+                  common={"period_days": 31, "period_start": "current month"},
+                  meaningful_sessions=rows, history_sessions=rows + [{}],
+                  _set_sensor=lambda *args: args)
+        exec(compile(ast.Module(body=statements, type_ignores=[]), SCRIPT_PATH, "exec"), ns)
+        ns["meaningful_sessions"] = rows[:-1]  # One fragment was merged.
+        _, count, _, _, attrs = eval(compile(ast.Expression(publish), SCRIPT_PATH, "eval"), ns)
+        self.assertEqual(count, 207)
+        self.assertEqual(attrs["sessions"], rows[:-1])
+        self.assertEqual(attrs["discarded_zero_session_count"], 1)
+        self.assertEqual(attrs["period_start"], (now - timedelta(days=180)).isoformat())
+        self.assertEqual(ns["common"]["period_days"], 31)
+
+    def test_mobilly_receipt_drops_unrelated_station_terms(self):
+        receipt = dict(price_source="mobilly", provider_reported_cost=True,
+                       total_cost_eur=3.12, station_name="Example", postpaid_discount_percent=5,
+                       station_partner=True, price_inferred_from_current_station=True)
+        estimate = dict(receipt, price_source="station_tariff_estimate", provider_reported_cost=False)
+        actual, unchanged = self.functions["_finalise_operator_evidence"]([receipt, estimate])
+        self.assertEqual(unchanged, estimate)
+        for field in ("total_cost_eur", "station_name"):
+            self.assertEqual(actual[field], receipt[field])
+        for field in ("postpaid_discount_percent", "station_partner", "price_inferred_from_current_station"):
+            self.assertNotIn(field, actual)
 
     def test_station_hint_only_labels_the_matching_unknown_public_session(self):
         bounds = dict(start="2026-03-01T10:00:00Z", end="2026-03-01T10:10:00Z")

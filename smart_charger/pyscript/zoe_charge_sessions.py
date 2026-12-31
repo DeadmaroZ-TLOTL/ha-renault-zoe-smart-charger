@@ -39,7 +39,7 @@ DEFAULT_ENERGY_VAT_PERCENT = 21.0
 DEFAULT_FALLBACK_CONSUMPTION_KWH_PER_100KM = 17.5
 VISIBLE_HISTORY_DAYS = 31
 LEARNING_HISTORY_DAYS = 180
-MAX_EXPOSED_HISTORY_SESSIONS = 200
+MAX_EXPOSED_MODEL_OBSERVATIONS = 200
 UPDATE_INTERVAL_MINUTES = 15
 EFFECTIVE_PRICE_ENTITY = "sensor.renault_zoe_new_effective_charging_price"
 DYNAMIC_PRICE_ENTITY = "sensor.renault_zoe_new_nord_pool_price"
@@ -58,7 +58,7 @@ EXACT_PROVIDER_PRICE_SOURCES = {
     "ikrautas_app",
     "ikrautas_receipt",
 }
-PYSCRIPT_REVISION = "provider_attribution_v23_price_gaps"
+PYSCRIPT_REVISION = "provider_attribution_v24_full_history"
 
 _refresh_in_progress = False
 
@@ -170,6 +170,11 @@ def _finalise_operator_evidence(sessions):
         item = dict(raw)
         if item.get('provider_reported_cost'):
             item['spot_rate_c_per_kwh'] = None
+            # Mobilly receipts do not use the nearby Elektrum station's terms.
+            if item.get("price_source") == "mobilly":
+                for field in ("postpaid_discount_percent", "station_partner",
+                              "price_inferred_from_current_station"):
+                    item.pop(field, None)
             if item.get('home_location_verified') is False:
                 item['charging_location_type'] = 'public'
                 item['charging_location_reason'] = 'operator_transaction_at_away_location'
@@ -983,7 +988,7 @@ def _build_history_model(sessions, settings):
         "ignored_taper_session_count": ignored_taper_sessions,
         "ignored_invalid_session_count": ignored_invalid_sessions,
         "weighted_soc_points": round(total_weight, 1),
-        "observations": observations[:MAX_EXPOSED_HISTORY_SESSIONS],
+        "observations": observations[:MAX_EXPOSED_MODEL_OBSERVATIONS],
     }
 
 
@@ -1115,9 +1120,8 @@ async def zoe_charge_sessions_update():
         now = datetime.now(timezone.utc)
         settings = _cost_settings()
         phase_started = time.monotonic()
-        result = await _get_charges_with_auth_retry(
-            proxy, now - timedelta(days=LEARNING_HISTORY_DAYS), now
-        )
+        history_start = now - timedelta(days=LEARNING_HISTORY_DAYS)
+        result = await _get_charges_with_auth_retry(proxy, history_start, now)
         phase_durations["renault_charges_api"] = round(
             time.monotonic() - phase_started, 3
         )
@@ -1144,6 +1148,8 @@ async def zoe_charge_sessions_update():
         meaningful_sessions = [
             item for item in history_sessions if _is_meaningful_session(item)
         ]
+        # A later merge of charging fragments is not a discarded empty charge.
+        discarded_zero_count = len(history_sessions) - len(meaningful_sessions)
         month_start = datetime(now.year, now.month, 1, tzinfo=timezone.utc)
         visible_cutoff = max(now - timedelta(days=VISIBLE_HISTORY_DAYS), month_start)
         price_entity = _resolve_nordpool_price_entity()
@@ -1298,6 +1304,11 @@ async def zoe_charge_sessions_update():
             "profile_phase_durations_s": dict(phase_durations),
         }
 
+        history_common = {
+            **common,
+            "period_days": LEARNING_HISTORY_DAYS,
+            "period_start": history_start.isoformat(),
+        }
         publish_started = time.monotonic()
         if charging_settings and charging_settings.get("dateTime"):
             _set_sensor(
@@ -1326,12 +1337,10 @@ async def zoe_charge_sessions_update():
             "Zoe charge sessions history",
             "mdi:history",
             {
-                **common,
-                "period_days": LEARNING_HISTORY_DAYS,
-                "sessions": meaningful_sessions[:MAX_EXPOSED_HISTORY_SESSIONS],
+                **history_common,
+                "sessions": meaningful_sessions,
                 "raw_session_count": len(history_sessions),
-                "discarded_zero_session_count": len(history_sessions)
-                - len(meaningful_sessions),
+                "discarded_zero_session_count": discarded_zero_count,
             },
         )
         _set_sensor(
@@ -1340,9 +1349,8 @@ async def zoe_charge_sessions_update():
             "Zoe learned charging power",
             "mdi:chart-timeline-variant-shimmer",
             {
-                **common,
+                **history_common,
                 **model,
-                "period_days": LEARNING_HISTORY_DAYS,
                 "default_power_kw": settings["default_charging_power_kw"],
                 "unit_of_measurement": "kW",
                 "device_class": "power",
@@ -1355,8 +1363,7 @@ async def zoe_charge_sessions_update():
             "Zoe learned charging rate",
             "mdi:battery-sync-outline",
             {
-                **common,
-                "period_days": LEARNING_HISTORY_DAYS,
+                **history_common,
                 "unit_of_measurement": "%/h",
                 "state_class": "measurement",
                 "minutes_per_percent": model["minutes_per_percent"],
@@ -1369,8 +1376,7 @@ async def zoe_charge_sessions_update():
             "Zoe charging model confidence",
             "mdi:chart-bell-curve-cumulative",
             {
-                **common,
-                "period_days": LEARNING_HISTORY_DAYS,
+                **history_common,
                 "unit_of_measurement": "%",
                 "state_class": "measurement",
                 "eligible_session_count": model["eligible_session_count"],
